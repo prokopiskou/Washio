@@ -1,5 +1,7 @@
 'use client'
 
+import { isInternalEmail } from '@/lib/internal'
+
 import { OpsPanel } from '@/components/admin/OpsPanel'
 import { ApplicationsPipeline } from '@/components/admin/ApplicationsPipeline'
 import { CheckoutExperimentPanel } from '@/components/admin/CheckoutExperimentPanel'
@@ -214,13 +216,19 @@ export default function AdminPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const amtLabel = (b: any) => { const rl = rangeLabel(b.total_amount, b.services, b.service_price); return rl ? `€${rl}` : `€${netAmt(b).toFixed(0)}` }
   const netAmt = (b: any) => Math.max(0, Number(b.total_amount || 0) - (Number(b.coupon_amount) || 0))
-  const totalRevenue = platformBookings.reduce((sum, b) => sum + netAmt(b), 0)
-  const totalCommission = platformBookings.reduce((sum, b) => sum + Number(b.platform_fee || 0), 0)
-  // Μετρητές: ΜΟΝΟ κρατήσεις της πλατφόρμας (όχι τα χειροκίνητα ραντεβού των πλυντηρίων).
+  // (29/11) Κάρτες επισκόπησης = ΠΡΑΓΜΑΤΙΚΑ νούμερα: χωρίς λογαριασμούς ομάδας/δοκιμών, χωρίς
+  // ακυρωμένες και «δεν ήρθε» (η προμήθειά τους δεν πληρώνεται ποτέ). Οι μελλοντικές μετράνε χωριστά.
+  const realBookings = platformBookings.filter(b => !isInternalEmail(b.profiles?.email))
+  const doneBookings = realBookings.filter(b => displayStatus(b) === 'completed')
+  const futureBookings = realBookings.filter(b => displayStatus(b) === 'pending')
+  const totalRevenue = doneBookings.reduce((sum, b) => sum + netAmt(b), 0)
+  const totalCommission = doneBookings.reduce((sum, b) => sum + Number(b.platform_fee || 0), 0)
+  const futureCommission = futureBookings.reduce((sum, b) => sum + Number(b.platform_fee || 0), 0)
   // «Ολοκλ.» = πέρασαν 15' από την έναρξη (displayStatus) · «Εκκρεμ.» = δεν ήρθε ακόμα η ώρα.
-  const completedBookings = platformBookings.filter(b => displayStatus(b) === 'completed').length
-  const upcomingBookings = platformBookings.filter(b => displayStatus(b) === 'pending').length
-  const cancelledBookings = platformBookings.filter(b => b.status === 'cancelled').length
+  const completedBookings = doneBookings.length
+  const upcomingBookings = futureBookings.length
+  const cancelledBookings = realBookings.filter(b => b.status === 'cancelled').length
+  const noShowBookings = realBookings.filter(b => b.status === 'no_show').length
   const pendingApplications = applications.filter(a => a.status === 'pending').length
   const pendingOnboardings = onboardings.filter(o => o.status !== 'active').length
 
@@ -711,11 +719,11 @@ export default function AdminPage() {
                   {/* Dense 4-col stat grid */}
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-1.5">
                     {[
-                      { label: 'Έσοδα', value: `€${totalRevenue.toFixed(0)}` },
-                      { label: 'Προμήθεια', value: `€${totalCommission.toFixed(0)}` },
+                      { label: 'Έσοδα πλυντηρίων', value: `€${totalRevenue.toFixed(0)}` },
+                      { label: 'Προμήθεια (έγινε)', value: `€${totalCommission.toFixed(0)}` },
                       { label: 'Ολοκλ.', value: completedBookings },
-                      { label: 'Εκκρεμ.', value: upcomingBookings },
-                      { label: 'Ακυρώσεις', value: cancelledBookings },
+                      { label: 'Εκκρεμ.', value: `${upcomingBookings} · €${futureCommission.toFixed(0)}` },
+                      { label: 'Ακυρ. / Δεν ήρθε', value: `${cancelledBookings} / ${noShowBookings}` },
                     ].map(s => (
                       <div key={s.label} className="bg-white rounded-[11px] p-2.5 border border-gray-100">
                         <p className="text-[9px] font-semibold tracking-[1.2px] uppercase text-gray-500 truncate">
