@@ -9,8 +9,10 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 )
 
-const REMIND_AFTER_DAYS = 10   // πόσες μέρες μετά το τελευταίο πλύσιμο
-const RENOTIFY_DAYS = 30       // μη ξαναστείλεις μέσα σε τόσες μέρες
+// (29/11) Δύο υπενθυμίσεις ανά πλύσιμο: η 1η τη 12η μέρα (εκεί γυρίζουν όσοι γυρίζουν — audit: διάμεσος 13 μέρες),
+// η 2η την 26η μέρα. Μετά σιωπή μέχρι το επόμενο πλύσιμο.
+const FIRST_AFTER_DAYS = 12
+const SECOND_AFTER_DAYS = 26
 
 const dt = (d: string, t?: string | null) =>
   new Date(`${d}T${(t || '00:00').slice(0, 5)}:00`)
@@ -38,7 +40,7 @@ export async function GET(req: Request) {
       .from('bookings')
       .select('user_id, slot_date, slot_start_time, status')
       .in('user_id', userIds)
-      .neq('status', 'cancelled')
+      .not('status', 'in', '(cancelled,no_show)')
 
     const { data: profiles } = await supabase
       .from('profiles')
@@ -66,10 +68,20 @@ export async function GET(req: Request) {
       }
 
       if (!lastCompleted || hasUpcoming) continue
-      if (daysSince(lastCompleted) < REMIND_AFTER_DAYS) continue
+      const sinceWash = daysSince(lastCompleted)
+      if (sinceWash < FIRST_AFTER_DAYS) continue
 
-      const lr = lastReminded.get(uid)
-      if (lr && daysSince(new Date(lr)) < RENOTIFY_DAYS) continue
+      // Πόσες υπενθυμίσεις έχουν φύγει για ΑΥΤΟ το πλύσιμο: last_wash_reminder_at μετά το πλύσιμο →
+      // 1η αν στάλθηκε πριν την 20ή μέρα, αλλιώς ήταν η 2η (→ τέλος).
+      const lrRaw = lastReminded.get(uid)
+      const lr = lrRaw ? new Date(lrRaw) : null
+      const sentForThisWash = lr && lr > lastCompleted
+        ? ((lr.getTime() - lastCompleted.getTime()) / 86400000 < 20 ? 1 : 2)
+        : 0
+      if (sentForThisWash >= 2) continue
+      if (sentForThisWash === 1 && sinceWash < SECOND_AFTER_DAYS) continue
+      // Πολύ παλιό πλύσιμο χωρίς καμία υπενθύμιση (π.χ. πριν την αλλαγή): μόνο μία, όχι δύο στη σειρά.
+      if (sentForThisWash === 0 && sinceWash >= SECOND_AFTER_DAYS && lr && daysSince(lr) < 14) continue
 
       await sendPush(uid, {
         title: 'Ώρα για φρεσκάρισμα;',
