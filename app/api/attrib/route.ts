@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { ipFrom, isThrottled } from '@/lib/throttle'
 import { cleanAd } from '@/lib/acq'
+import { createClient as createServerClient } from '@/lib/supabase/server'
 
 // ============================================================
 // Απόδοση διαφήμισης ΜΕΣΑ από το store (web → App Store/Play → εφαρμογή).
@@ -46,6 +47,31 @@ export async function POST(req: NextRequest) {
     if (data.ref) res.cookies.set('ws_ref', encodeURIComponent(data.ref), opts)
     res.cookies.set('ws_lp', data.lp === 'login' ? 'login' : 'map', opts)
     return res
+  }
+  // signup (web ή εφαρμογή, ΝΕΟΣ λογαριασμός χωρίς acq_ad): π.χ. κλικ μέσα στον browser του Instagram
+  // και εγγραφή αργότερα στο Safari/Chrome (άλλα cookies) → ίδια IP & πλατφόρμα τις τελευταίες 72 ώρες
+  // → γράφουμε τη διαφήμιση στον λογαριασμό με acq_src='ip' (πιθανοτικό, ξεχωρίζει από το άμεσο κλικ).
+  if (b.action === 'signup') {
+    const sb = await createServerClient()
+    const { data: { user } } = await sb.auth.getUser()
+    if (!user) return NextResponse.json({ ok: false }, { status: 401 })
+    const meta = (user.user_metadata || {}) as Record<string, unknown>
+    const fresh = user.created_at && Date.now() - new Date(user.created_at).getTime() < 3 * 3600e3
+    if (!fresh || meta.acq_ad) return NextResponse.json({ ok: true, matched: false })
+    const platform = b.platform === 'ios' || b.platform === 'android' ? b.platform : platformOf(ua)
+    const { data } = await db.from('attrib_clicks').select('id, ad, ref, lp')
+      .eq('ip', ip).in('platform', [platform, 'other']).not('ad', 'is', null)
+      .gte('created_at', new Date(Date.now() - 72 * 3600e3).toISOString())
+      .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    if (!data?.ad) return NextResponse.json({ ok: true, matched: false })
+    await db.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...meta, acq_ad: data.ad, acq_src: 'ip',
+        ...(meta.acq_ref || !data.ref ? {} : { acq_ref: data.ref }),
+        ...(meta.acq_lp ? {} : { acq_lp: data.lp === 'map' ? 'map' : 'login' }),
+      },
+    })
+    return NextResponse.json({ ok: true, matched: true })
   }
   return NextResponse.json({ ok: false }, { status: 400 })
 }

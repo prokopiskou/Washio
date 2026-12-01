@@ -130,6 +130,21 @@ export function RegistrationTracker() {
         localStorage.setItem(key, '1')
       } catch { /* localStorage μπορεί να μην υπάρχει — συνέχισε */ }
 
+      // Χωρίς cookie διαφήμισης (π.χ. κλικ στον browser του Instagram, εγγραφή στο Safari) →
+      // ο server ψάχνει κλικ διαφήμισης από την ίδια IP/πλατφόρμα τις τελευταίες 72 ώρες (api/attrib).
+      try {
+        const hasAd = document.cookie.split('; ').some(c => c.startsWith('ws_ad='))
+        const metaAd = (u.user_metadata as { acq_ad?: string } | undefined)?.acq_ad
+        if (!hasAd && !metaAd) {
+          let platform: string | undefined
+          try { platform = Capacitor.isNativePlatform() ? Capacitor.getPlatform() : undefined } catch { /* web */ }
+          setTimeout(() => {
+            fetch('/api/attrib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+              body: JSON.stringify({ action: 'signup', platform }) }).catch(() => {})
+          }, 2500)
+        }
+      } catch { /* ignore */ }
+
       // A/B τεστ landing: ποια παραλλαγή (lp) έφερε τον χρήστη → user_metadata.acq_lp
       // (μετριέται με SQL: εγγραφές → checkout → κρατήσεις ανά παραλλαγή).
       try {
