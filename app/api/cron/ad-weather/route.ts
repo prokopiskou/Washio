@@ -4,6 +4,7 @@ import { type WxDay, isWet } from '@/lib/weather'
 import { athensToday } from '@/lib/time'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { isAdminEmail } from '@/lib/admins'
+import { alertCritical } from '@/lib/alert'
 
 // ============================================================
 // Αυτόματη παύση διαφημίσεων όταν βρέχει (Meta Marketing API).
@@ -19,7 +20,7 @@ import { isAdminEmail } from '@/lib/admins'
 //
 // Ρύθμιση: app_settings 'ad_weather' = { enabled, campaigns: [{ id, name, lat, lng }] }
 // Κατάσταση: app_settings 'ad_weather_state' = { paused: { id: day }, override: { id: day }, log: [...] }
-// Χρειάζεται env META_ADS_TOKEN (System User token με ads_management) — χωρίς αυτό δεν κάνει τίποτα.
+// Με env META_ADS_TOKEN: τα κάνει μόνο του. ΧΩΡΙΣ token: στέλνει Telegram «κλείσε/ξανάνοιξε» όταν αλλάζει ο καιρός.
 // GET (cron, κάθε 60') · POST (admin) → preview χωρίς αλλαγές.
 // ============================================================
 
@@ -61,8 +62,39 @@ async function metaSet(id: string, status: 'ACTIVE' | 'PAUSED'): Promise<boolean
   return r.ok
 }
 
+// Χωρίς META_ADS_TOKEN: ειδοποίηση στο Telegram (ίδιο bot με τα alerts) ΜΟΝΟ όταν αλλάζει ο καιρός
+// για κάθε καμπάνια: «Κλείσε — βρέχει» / «Ξανάνοιξε — στεγνό». Ο άνθρωπος πατάει τον διακόπτη.
+async function notifyMode(dry: boolean, cfg: Cfg, st: State & { notified?: Record<string, string> }, today: string, h: number) {
+  const out: Record<string, unknown>[] = []
+  const msgs: string[] = []
+  st.notified = st.notified || {}
+  for (const camp of cfg.campaigns || []) {
+    const days = await forecast(camp.lat, camp.lng).catch(() => [] as WxDay[])
+    if (!days.length) continue
+    const t0 = days.find(d => d.date === today)
+    const t1 = days.find(d => d.date > today)
+    const wet = isWet(t0) || (h >= 15 && isWet(t1))
+    const why = isWet(t0) ? `σήμερα ${t0?.mm}mm` : wet ? `αύριο ${t1?.mm}mm` : `στεγνό (${t0?.mm ?? 0}mm σήμερα)`
+    const prev = st.notified[camp.id] // 'wet' | 'dry'
+    const now = wet ? 'wet' : 'dry'
+    if (prev !== now && (prev || wet)) {
+      msgs.push(wet
+        ? `🌧️ ${camp.name}: ΚΛΕΙΣΕ την καμπάνια (${why}).`
+        : `☀️ ${camp.name}: στεγνώνει — ξανάνοιξέ την αν ήταν ανοιχτή πριν τη βροχή (${why}).`)
+    }
+    if (!dry) st.notified[camp.id] = now
+    out.push({ id: camp.id, name: camp.name, wet, why, notify: prev !== now && (prev || wet) })
+  }
+  if (msgs.length && !dry) {
+    await alertCritical('Διαφημίσεις & καιρός', msgs.join('\n') + '\nAds Manager: https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1007918605199290')
+    await db.from('app_settings').upsert({ key: 'ad_weather_state', value: st, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  } else if (!dry) {
+    await db.from('app_settings').upsert({ key: 'ad_weather_state', value: st, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  }
+  return { ok: true, mode: 'notify', dry, today, campaigns: out, messages: msgs }
+}
+
 async function run(dry: boolean) {
-  if (!TOKEN) return { skipped: 'no META_ADS_TOKEN' }
   const [{ data: c }, { data: s }] = await Promise.all([
     db.from('app_settings').select('value').eq('key', 'ad_weather').maybeSingle(),
     db.from('app_settings').select('value').eq('key', 'ad_weather_state').maybeSingle(),
@@ -72,6 +104,7 @@ async function run(dry: boolean) {
   const st: State = { paused: {}, override: {}, log: [], ...((s?.value as State) || {}) }
   const today = athensToday()
   const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', hourCycle: 'h23' }).format(new Date()))
+  if (!TOKEN) return notifyMode(dry, cfg, st, today, h)
   const out: Record<string, unknown>[] = []
 
   for (const camp of cfg.campaigns || []) {

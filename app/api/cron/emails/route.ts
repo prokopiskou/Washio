@@ -248,7 +248,7 @@ export async function GET(req: Request) {
     'rain-notice': { every: 20, h: [18, 20] },
     'tiers-weekly': { every: 15, h: [9, 9], mon: true },
     'owner-daily': { every: 20, h: [8, 9] },             // πρωινή αναφορά ιδιοκτητών (μόνο όσοι είναι στο app_settings 'owner_daily')
-    'ad-weather': { every: 60, h: [5, 22] },             // παύση/επαναφορά διαφημίσεων ανάλογα με τη βροχή (μόνο με META_ADS_TOKEN)
+    'ad-weather': { every: 60, h: [5, 22] },             // διαφημίσεις // παύση/επαναφορά διαφημίσεων ανάλογα με τη βροχή (μόνο με META_ADS_TOKEN) βροχή: παύση (με META_ADS_TOKEN) ή Telegram ειδοποίηση
   }
   const athH = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', hourCycle: 'h23' }).format(new Date()))
   const athWd = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Athens', weekday: 'short' }).format(new Date())
