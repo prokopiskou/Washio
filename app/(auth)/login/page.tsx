@@ -90,6 +90,16 @@ function LoginPageContent() {
   // (πριν: new URL(...) σε κακό param = λευκή οθόνη· '//x' = open redirect).
   const redirectUrl = safeRedirect(params.get('redirect'))
   const isWelcome = params.get('welcome') === '1'
+  // Νέα εγγραφή από κινητό browser (welcome) → πρώτα «Κατέβασε την εφαρμογή, κράτα το −3€ σου»
+  // (/app-coupon, με διακριτικό «Συνέχεια στο web»). Το −3€ ισχύει και στο web.
+  // Όχι αν πάει σε συγκεκριμένη σελίδα (κράτηση/πλυντήριο) ή αν είναι ήδη στην εφαρμογή.
+  const afterLogin = (): string => {
+    try {
+      if (isWelcome && (redirectUrl === '/' || redirectUrl.startsWith('/map')) && !isNativeApp()
+        && /iphone|ipad|ipod|android/i.test(navigator.userAgent || '')) return '/app-coupon'
+    } catch { /* ignore */ }
+    return redirectUrl
+  }
 
   const [email, setEmail] = useState('')
   // «Τελευταία φορά»: με ποιον τρόπο συνδέθηκε στην προηγούμενη σύνδεση (localStorage).
@@ -239,7 +249,7 @@ function LoginPageContent() {
         if (!res.ok || !data.tokenHash) { setError(t.wrongCode); return }
         const { error } = await withTimeout(supabase.auth.verifyOtp({ token_hash: data.tokenHash, type: 'email' }))
         if (error) { setError(t.wrongCode); return }
-        router.push(redirectUrl)
+        router.push(afterLogin())
         return
       }
 
@@ -249,7 +259,7 @@ function LoginPageContent() {
         type: 'email',
       }))
       if (error) { setError(t.wrongCode); return }
-      router.push(redirectUrl)
+      router.push(afterLogin())
     } catch {
       setError(t.networkSlow)
     } finally {
@@ -259,7 +269,8 @@ function LoginPageContent() {
 
   const getOauthRedirect = () => {
     const base = 'https://washio.gr'
-    const path = redirectUrl.startsWith('/') ? redirectUrl : '/' + redirectUrl
+    const target = afterLogin()
+    const path = target.startsWith('/') ? target : '/' + target
     // Η παραλλαγή A/B ταξιδεύει στο URL επιστροφής (Google/Apple μπορεί να
     // επιστρέψουν σε άλλο browser χωρίς τα cookies μας).
     return `${base}${withAcq(path)}`
@@ -377,7 +388,7 @@ function LoginPageContent() {
 
             <div className={`relative ${lastMethod === 'google' ? 'rounded-xl ring-2 ring-[#19A8C7] ring-offset-2' : ''}`}>
             {showGoogleWeb ? (
-              <GoogleWebButton redirectUrl={redirectUrl} label={t.continueGoogle} />
+              <GoogleWebButton redirectUrl={afterLogin()}label={t.continueGoogle} />
             ) : (
               <button
                 onClick={handleGoogleLogin}
