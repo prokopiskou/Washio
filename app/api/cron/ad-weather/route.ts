@@ -26,7 +26,8 @@ import { alertCritical } from '@/lib/alert'
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
 const GRAPH = 'https://graph.facebook.com/v21.0'
-const TOKEN = process.env.META_ADS_TOKEN
+// Κλειδί: env META_ADS_TOKEN ή «Σύνδεση Meta» από το admin (app_settings 'meta_ads_token', api/admin/meta-connect).
+let TOKEN: string | undefined = process.env.META_ADS_TOKEN
 
 type Cfg = { enabled?: boolean; campaigns?: { id: string; name?: string; lat: number; lng: number }[] }
 type State = { paused?: Record<string, string>; override?: Record<string, string>; log?: { at: string; id: string; action: string; why: string }[] }
@@ -95,6 +96,10 @@ async function notifyMode(dry: boolean, cfg: Cfg, st: State & { notified?: Recor
 }
 
 async function run(dry: boolean) {
+  if (!process.env.META_ADS_TOKEN) {
+    const { data: t } = await db.from('app_settings').select('value').eq('key', 'meta_ads_token').maybeSingle()
+    TOKEN = (t?.value as { token?: string } | null)?.token || undefined
+  }
   const [{ data: c }, { data: s }] = await Promise.all([
     db.from('app_settings').select('value').eq('key', 'ad_weather').maybeSingle(),
     db.from('app_settings').select('value').eq('key', 'ad_weather_state').maybeSingle(),
