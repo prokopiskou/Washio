@@ -16,7 +16,7 @@ import { isAdminEmail } from '@/lib/admins'
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
 const APP_ID = '1424786949635522' // Washio Leads
-const CONFIG_ID = process.env.META_LOGIN_CONFIG_ID || ''
+const CONFIG_ID = process.env.META_LOGIN_CONFIG_ID || '1609206627561167' // «Washio ads weather pause»
 const REDIRECT = 'https://www.washio.gr/api/admin/meta-connect'
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
