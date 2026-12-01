@@ -6,6 +6,7 @@
 // Το Washio Club (5ο πλύσιμο στο ίδιο πλυντήριο) ΔΕΝ επηρεάζεται.
 export const NO_COUPON_LOCATION_IDS = new Set<string>([
   '135fecab-7251-4e0e-b823-91740a833251', // Αύρα carwash (Νέα Φιλαδέλφεια)
+  '6b38c318-0eee-494d-a5c3-03ed3d6eb240', // ΤΣΙΤΣΗΣ ΑΝΤΡΕΑΣ
 ])
 
 export function couponAllowedAt(locationId: string | null | undefined): boolean {
