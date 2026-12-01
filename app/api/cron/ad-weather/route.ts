@@ -153,5 +153,16 @@ export async function POST() {
   const sb = await createServerClient()
   const { data: { user } } = await sb.auth.getUser()
   if (!user || !isAdminEmail(user.email)) return NextResponse.json({ error: 'Μόνο για admin' }, { status: 403 })
-  return NextResponse.json(await run(true))
+  const res = await run(true)
+  // Διάγνωση κλειδιού (χωρίς να το δείχνουμε): τι λογαριασμούς βλέπει και τι λέει το Meta για την καμπάνια.
+  let tokenCheck: unknown = 'no token'
+  if (TOKEN) {
+    const [who, accts, camp] = await Promise.all([
+      fetch(`${GRAPH}/me?fields=id,name&access_token=${TOKEN}`).then(r => r.json()).catch(e => ({ e: String(e) })),
+      fetch(`${GRAPH}/me/adaccounts?fields=account_id,name&limit=10&access_token=${TOKEN}`).then(r => r.json()).catch(e => ({ e: String(e) })),
+      fetch(`${GRAPH}/52697019659084?fields=status,name&access_token=${TOKEN}`).then(r => r.json()).catch(e => ({ e: String(e) })),
+    ])
+    tokenCheck = { who, accts, camp }
+  }
+  return NextResponse.json({ ...res, tokenCheck })
 }
