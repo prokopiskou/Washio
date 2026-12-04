@@ -356,10 +356,11 @@ function MapPageContent() {
   const [packSvcIds, setPackSvcIds] = useState<Set<string>>(new Set())
   // Πλυντήρια ΜΕ ραντεβού που έχουν πακέτα → «Πακέτα από Χ€/πλύσιμο» (μία γραμμή στην κάρτα).
   const [packFrom, setPackFrom] = useState<Record<string, number>>({})
+  const [packFromName, setPackFromName] = useState<Record<string, string>>({})
   // Τούνελ: «Πλύσιμο τώρα» (πακέτα, χωρίς ραντεβού) ή «Με ραντεβού» (βιολογικός κ.ά.).
   const [tunnelTab, setTunnelTab] = useState<'now' | 'appt'>('now')
   useEffect(() => {
-    fetch('/api/packs?tunnels=1').then(r => r.json()).then(d => { setPackLocIds(new Set(d.ids || [])); setPackSvcIds(new Set(d.svc || [])); setPackFrom(d.from || {}) }).catch(() => {})
+    fetch('/api/packs?tunnels=1').then(r => r.json()).then(d => { setPackLocIds(new Set(d.ids || [])); setPackSvcIds(new Set(d.svc || [])); setPackFrom(d.from || {}); setPackFromName(d.fromName || {}) }).catch(() => {})
   }, [])
   // Επισκέπτης χωρίς λογαριασμό (π.χ. από διαφήμιση lp=map) → banner προσφοράς.
   const [isGuest, setIsGuest] = useState(false)
@@ -1743,7 +1744,7 @@ function MapPageContent() {
                   style={{ background: '#E7F6EF' }}>
                   <span className="text-[15px]" aria-hidden>🎟</span>
                   <span className="flex-1 min-w-0 text-[13px] font-semibold truncate" style={{ color: '#0F7A5C' }}>
-                    {locale === 'en' ? 'Wash packs from' : 'Πακέτα από'} {packFrom[selectedLocation.id].toFixed(2).replace('.', ',')}€ {locale === 'en' ? 'per wash' : '/ πλύσιμο'}
+                    {locale === 'en' ? 'Wash packs' : 'Πακέτα'} {packFromName[selectedLocation.id] ? translateCatalogName(packFromName[selectedLocation.id], locale) + ' ' : ''}{locale === 'en' ? 'from' : 'από'} {packFrom[selectedLocation.id].toFixed(2).replace('.', ',')}€ {locale === 'en' ? 'per wash' : '/ πλύσιμο'}
                   </span>
                   <ChevronRight size={16} style={{ color: '#0F7A5C' }} />
                 </button>

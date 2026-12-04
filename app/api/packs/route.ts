@@ -9,8 +9,8 @@ const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SU
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   if (sp.get('tunnels')) {
-    const { data } = await admin.from('wash_packs').select('location_id, service_id, washes, price, locations(is_tunnel)').eq('is_active', true)
-    const rows = (data || []) as unknown as { location_id: string; service_id: string; washes: number; price: number; locations: { is_tunnel?: boolean } | null }[]
+    const { data } = await admin.from('wash_packs').select('location_id, service_id, washes, price, locations(is_tunnel), services(name)').eq('is_active', true)
+    const rows = (data || []) as unknown as { location_id: string; service_id: string; washes: number; price: number; locations: { is_tunnel?: boolean } | null; services: { name?: string } | null }[]
     // ΜΟΝΟ τούνελ: η κάρτα χάρτη γίνεται «πακέτα χωρίς ραντεβού». Τα πλυντήρια με ραντεβού κρατούν κανονικές ώρες.
     const tun = rows.filter(r => r.locations?.is_tunnel)
     const ids = [...new Set(tun.map(r => r.location_id))]
@@ -18,12 +18,13 @@ export async function GET(req: NextRequest) {
     const svc = [...new Set(tun.map(r => r.service_id))]
     // Πλυντήρια με ραντεβού που έχουν πακέτα → «Πακέτα από Χ€/πλύσιμο» στην κάρτα του χάρτη.
     const from: Record<string, number> = {}
+    const fromName: Record<string, string> = {} // υπηρεσία του φθηνότερου πακέτου (π.χ. «Μέσα & Έξω»)
     for (const r of rows) {
       if (r.locations?.is_tunnel || Number(r.washes) < 2) continue
       const per = +(Number(r.price) / Number(r.washes)).toFixed(2)
-      if (!(r.location_id in from) || per < from[r.location_id]) from[r.location_id] = per
+      if (!(r.location_id in from) || per < from[r.location_id]) { from[r.location_id] = per; fromName[r.location_id] = r.services?.name || '' }
     }
-    return NextResponse.json({ ids, svc, from }, { headers: { 'Cache-Control': 'public, s-maxage=300' } })
+    return NextResponse.json({ ids, svc, from, fromName }, { headers: { 'Cache-Control': 'public, s-maxage=300' } })
   }
   const locationId = String(sp.get('locationId') || '')
   if (!/^[0-9a-f-]{36}$/i.test(locationId)) return NextResponse.json({ packs: [] })
