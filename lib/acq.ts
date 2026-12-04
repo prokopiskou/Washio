@@ -8,7 +8,10 @@ export type Acq = { acq_lp: 'map' | 'login' | 'app'; acq_ref: string | null; acq
 
 /** Όνομα διαφήμισης από utm_content={{ad.name}} (Meta) — καθαρό, έως 60 χαρ. */
 export function cleanAd(v: string | null | undefined): string | null {
-  const s = String(v || '').replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, 60)
+  // Το cookie ws_ad είναι URL-encoded· χωρίς decode έμενε «A120CF80…» αντί για «A1 πρώτη εφαρμογή».
+  let raw = String(v || '')
+  for (let i = 0; i < 2 && /%[0-9A-F]{2}/i.test(raw); i++) { try { raw = decodeURIComponent(raw) } catch { break } }
+  const s = raw.replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, 60)
   return s || null
 }
 
