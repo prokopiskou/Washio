@@ -6,6 +6,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { athensToday } from '@/lib/time'
 import { checkinCode } from '@/lib/checkin'
 import { DOW_LABEL } from '@/lib/pack-booking'
+import { bookWithPack } from '@/lib/pack-book'
+import { alertCritical } from '@/lib/alert'
 
 export type PackRow = {
   id: string; location_id: string; service_id: string; name: string
@@ -16,8 +18,26 @@ export function athensHHMM(d: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
 }
 
+export type PackFulfill = { ok: boolean; purchaseId?: string; error?: string; booking?: { ok: boolean; ref?: string; checkin?: string; error?: string; slotFull?: boolean } }
+
+/** Αγορά πακέτου + (αν αγοράστηκε ΜΕΣΑ στο checkout ραντεβού: metadata.bRef…) αυτόματη κράτηση της ώρας από το πακέτο. */
+export async function fulfillPackIntent(admin: SupabaseClient, intent: Stripe.PaymentIntent): Promise<PackFulfill> {
+  const r: PackFulfill = await fulfillPackPurchase(admin, intent)
+  const m = intent.metadata || {}
+  if (!r.ok || !r.purchaseId || !m.bRef) return r
+  const b = await bookWithPack(admin, {
+    userId: m.userId, userEmail: m.userEmail || null, purchaseId: r.purchaseId,
+    serviceId: m.bSvc || '', locationId: m.packLocationId || '', slotDate: m.bDate || '', slotStartTime: m.bTime || '',
+    carPlate: m.bPlate || '', vehicleType: m.bVeh || '', carModel: m.bModel || '', isTaxi: m.bTaxi === '1',
+    bookingRef: m.bRef, deviceId: m.bDev || null, clientIp: m.bIp || null,
+  })
+  r.booking = b.ok ? { ok: true, ref: b.ref, checkin: b.checkin } : { ok: false, error: b.error, slotFull: !!b.slotFull }
+  if (!b.ok && !b.slotFull) await alertCritical('Πακέτο από checkout: η ώρα δεν κλείστηκε', `${m.bRef} · ${b.error}`)
+  return r
+}
+
 /** Δημιουργεί την αγορά από επιτυχημένο intent. Idempotent (unique payment_intent_id). */
-export async function fulfillPackIntent(admin: SupabaseClient, intent: Stripe.PaymentIntent): Promise<{ ok: boolean; purchaseId?: string; error?: string }> {
+async function fulfillPackPurchase(admin: SupabaseClient, intent: Stripe.PaymentIntent): Promise<PackFulfill> {
   const m = intent.metadata || {}
   if (m.kind !== 'pack') return { ok: false, error: 'not a pack' }
   if (intent.status !== 'succeeded') return { ok: false, error: 'not paid' }

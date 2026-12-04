@@ -13,7 +13,6 @@ import { track } from '@vercel/analytics'
 import { track as trackEvent } from '@/lib/analytics'
 import { funnel } from '@/lib/funnel'
 import { PushReminderPrompt } from '@/components/PushReminderPrompt'
-import { PackNudge } from '@/components/PackNudge'
 import { WashioLoader } from '@/components/WashioLoader'
 import { useT, useLocale } from '@/lib/i18n'
 import { useCatalogName } from '@/lib/catalog-i18n'
@@ -114,6 +113,8 @@ function ConfirmedContent() {
   // 'ok' = πραγματική κράτηση βρέθηκε · 'pending' = περιμένουμε το webhook ·
   // 'failed' = το Stripe γύρισε redirect_status≠succeeded (π.χ. 3DS απέτυχε).
   const [payState, setPayState] = useState<'ok' | 'pending' | 'slow' | 'failed'>('pending')
+  // Πακέτο αγοράστηκε αλλά η ώρα δεν κλείστηκε (γέμισε) → το πακέτο μένει, διαλέγει άλλη ώρα.
+  const [packSlotFull, setPackSlotFull] = useState('')
 
   useEffect(() => {
     setShow(true)
@@ -137,6 +138,30 @@ function ConfirmedContent() {
         if (loc.extra_instructions) setLocationInstructions(loc.extra_instructions)
       }
       const supabase = createClient()
+
+      // Πακέτο αγορασμένο ΜΕΣΑ στο checkout → η ώρα κλείνει μετά την πληρωμή (api/packs/confirm-book, idempotent).
+      if (params.get('method') === 'packbuy' && intentId) {
+        for (let attempt = 0; attempt < 12; attempt++) {
+          let j: { ok?: boolean; ref?: string; checkin?: string; slotFull?: boolean; pending?: boolean; error?: string } = {}
+          try { const r = await fetch(`/api/packs/confirm-book?pi=${encodeURIComponent(intentId)}`, { cache: 'no-store' }); j = await r.json() } catch { /* retry */ }
+          if (j.ok && j.ref) {
+            setBookingRef(j.ref)
+            setPayState('ok')
+            successHaptic()
+            track('booking_paid')
+            purchaseOnce(j.ref, parseFloat(total || '0'))
+            try {
+              const { data } = await supabase.from('bookings').select('locations(name, address, city, lat, lng, extra_instructions)').eq('booking_ref', j.ref).maybeSingle()
+              if (data) applyLocation(data.locations as any)
+            } catch { /* ok */ }
+            return
+          }
+          if (j.ok === false && !j.pending) { setPackSlotFull(j.error || 'Η ώρα γέμισε όσο πλήρωνες.'); setPayState('ok'); return }
+          await new Promise(r => setTimeout(r, 2500))
+        }
+        setPayState('slow')
+        return
+      }
 
       // Το ref έρχεται ΕΤΟΙΜΟ στο URL (κάρτα: από create-intent metadata·
       // μετρητά: από create-cash). Το δείχνουμε ΑΜΕΣΩΣ — ποτέ «-----».
@@ -209,6 +234,17 @@ function ConfirmedContent() {
 
   const dirTarget = { ...locationCoords, name: locationName, address: locationAddress, city: locationCity }
   const mapsUrl = locationAddress ? directionsWebUrl(dirTarget) : ''
+
+  if (packSlotFull) return (
+    <main className="min-h-screen bg-white flex flex-col items-center justify-center px-6 text-center">
+      <p className="text-[40px]">🎟</p>
+      <h1 className="mt-2 text-[20px] font-bold text-[#10182A]">Το πακέτο σου είναι ενεργό</h1>
+      <p className="mt-2 text-[14px] text-gray-600 max-w-[320px]">{packSlotFull} Η ώρα δεν κλείστηκε, αλλά δεν χάθηκε κανένα πλύσιμο. Διάλεξε άλλη ώρα και στην πληρωμή πάτα «Από το πακέτο σου».</p>
+      <button onClick={() => router.push(params.get('lid') ? '/map' : '/profile/packs')}
+        className="mt-6 w-full max-w-[320px] h-12 rounded-xl bg-gray-900 text-white text-[15px] font-semibold">Διάλεξε άλλη ώρα</button>
+      <button onClick={() => router.push('/profile/packs')} className="mt-3 text-[13px] font-medium text-blue-600">Τα πακέτα μου</button>
+    </main>
+  )
 
   return (
     <main className="min-h-screen bg-white flex flex-col items-center">
@@ -381,18 +417,13 @@ function ConfirmedContent() {
               style={{ borderTop: '1.5px dashed rgba(255,255,255,0.18)' }}
             >
               <p className="text-[11px] font-medium tracking-[1.4px] uppercase text-white/55">
-                {params.get('method') === 'pack' ? 'Πληρωμή' : isCash ? t.cashTotal : t.total}
+                {params.get('method') === 'pack' ? 'Πληρωμή' : params.get('method') === 'packbuy' ? 'Πακέτο (μαζί με αυτό)' : isCash ? t.cashTotal : t.total}
               </p>
               <p className="text-[24px] font-bold tracking-tight text-white">
                 {params.get('method') === 'pack' ? '🎟 Από πακέτο' : totalFormatted}
               </p>
             </div>
           </div>
-
-          {/* Wolt+-style: μετά από κανονική κράτηση → «την επόμενη φορά πιο φθηνά» με πακέτο (όπου υπάρχει). */}
-          {payState === 'ok' && params.get('method') !== 'pack' && params.get('lid') && (
-            <PackNudge locationId={params.get('lid') || ''} vehicle={params.get('v') === 'suv' ? 'suv' : 'car'} />
-          )}
 
           {/* Actions */}
           <div className="flex flex-col gap-2.5 mt-6">

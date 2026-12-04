@@ -217,7 +217,7 @@ function MapThumb() {
   )
 }
 
-function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh }: {
+function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh, packBuy }: {
   dateIso: string; durMin: number; locId: string; cc?: string
   serviceFee: number
   total: number
@@ -230,6 +230,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
   slotTime: string
   clientSecret: string
   veh?: string
+  packBuy?: boolean // πληρώνει πακέτο που κλείνει ΚΑΙ αυτή την ώρα (lib/packs → bookWithPack)
   plate: string
   bookingRef: string
 }) {
@@ -318,7 +319,8 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
         elements,
         clientSecret,
         confirmParams: {
-          return_url: `${window.location.origin}/booking/confirmed?ref=${encodeURIComponent(bookingRef)}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent(total.toString())}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${veh === 'SUV' ? '&v=suv' : ''}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
+          // Πακέτο: ΧΩΡΙΣ ref στο URL — η επιβεβαίωση ρωτά /api/packs/confirm-book (η ώρα κλείνει μετά την πληρωμή).
+          return_url: `${window.location.origin}/booking/confirmed?${packBuy ? 'method=packbuy' : `ref=${encodeURIComponent(bookingRef)}`}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent(total.toString())}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${veh === 'SUV' ? '&v=suv' : ''}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
           // Κρύβουμε τα billing πεδία στο Element (fields: 'never') → ΠΡΕΠΕΙ να τα
           // περάσουμε εδώ, αλλιώς το Stripe πετάει σφάλμα. Δεν εμφανίζεται τίποτα
           // επιπλέον στη φόρμα.
@@ -490,9 +492,11 @@ function BookingPageContent() {
   // ── Πακέτα (πλυντήρια με ραντεβού, lib/pack-booking) ──
   // owned: πακέτα του χρήστη για αυτή την υπηρεσία (reason = γιατί ΔΕΝ ταιριάζει) · offers: για την πρόταση.
   type OwnedPackT = { id: string; name: string; available: number; reason: string | null; days?: string; expiresAt: string }
-  type OfferPackT = { id: string; name: string; washes: number; price: number; perWash: number; save: number; validDays: number; days: string; fitsDate: boolean }
+  type OfferPackT = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; days: string; fitsDate: boolean }
   const [packInfo, setPackInfo] = useState<{ owned: OwnedPackT[]; offers: OfferPackT[] } | null>(null)
   const [usePackId, setUsePackId] = useState<string | null>(null)
+  // «Πάρε το πακέτο» ΜΕΣΑ στο checkout: πληρώνει το πακέτο και αυτή η ώρα κλείνει ως 1ο πλύσιμο.
+  const [buyPackId, setBuyPackIdRaw] = useState<string | null>(null)
   const [packBusy, setPackBusy] = useState(false)
   const payTouchedRef = useRef(false)
   const setPayMethod = (m: 'venue' | 'card') => { payTouchedRef.current = true; setPayMethodRaw(m) }
@@ -660,11 +664,11 @@ function BookingPageContent() {
     // ΜΟΝΟ όταν έχει επιλέξει «Κάρτα»: πριν, κάθε συνδεδεμένος που άνοιγε τη σελίδα (και όσοι
     // πλήρωναν στο πλυντήριο) άνοιγε PaymentIntent → ψεύτικες «προσπάθειες πληρωμής» στο Stripe,
     // φουσκωμένα checkout_attempts και emails «δεν ολοκλήρωσες» σε όσους απλώς κοίταζαν.
-    if (!service || sessionLoading || showPayment || isGuest || payMethod !== 'card' || cardProvider === 'viva') return
+    if (!service || sessionLoading || showPayment || isGuest || payMethod !== 'card' || cardProvider === 'viva' || buyPackId) return
     const t = setTimeout(() => { fetchIntent(service, plate, selectedAddons) }, 800)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [service, selectedAddons, sessionLoading, showPayment, isGuest, payMethod, cardProvider])
+  }, [service, selectedAddons, sessionLoading, showPayment, isGuest, payMethod, cardProvider, buyPackId])
   // ────────────────────────────────────────────────────────────────────
 
   useEffect(() => {
@@ -1030,6 +1034,32 @@ function BookingPageContent() {
     }
     await saveContact()
 
+    // ── Πακέτο μέσα στο checkout: ΜΙΑ πληρωμή (Stripe) για το πακέτο → η ώρα κλείνει ως 1ο πλύσιμο ──
+    if (buyPack) {
+      setVivaLoading(true)
+      try {
+        const res = await fetch('/api/packs/intent', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ packId: buyPack.id, book: {
+            serviceId: service.id, locationId, slotDate: dateStr, slotStartTime: slotTime,
+            carPlate: plate, vehicleType, carModel, isTaxi,
+          } }),
+        })
+        const d = await res.json().catch(() => ({}))
+        setVivaLoading(false)
+        if (!res.ok || !d.clientSecret) { errorHaptic(); alert(d.error || t.couldNotStartPayment); return }
+        setClientSecret(d.clientSecret)
+        setCustomerSessionClientSecret(d.customerSessionClientSecret)
+        setAppliedCredit(0)
+        setBookingRef(d.bookRef || '')
+        setCheckinCc(String(d.checkin || ''))
+        setShowPayment(true)
+        trackEvent('InitiateCheckout', { value: buyPack.price, currency: 'EUR', content_ids: [locationId || serviceId] })
+        funnel('pay_click', { locationId, meta: { method: 'card', pack: buyPack.id, total: buyPack.price } })
+      } catch { setVivaLoading(false); errorHaptic(); alert(t.couldNotStartPayment) }
+      return
+    }
+
     // ── Viva: παραγγελία στον server → Smart Checkout (κάρτα / Apple Pay) → /pay/viva/ok ──
     if (cardProvider === 'viva') {
       setVivaLoading(true)
@@ -1096,9 +1126,10 @@ function BookingPageContent() {
   // «Στο πλυντήριο» → κλείνει η φόρμα. Επισκέπτης/ελλιπή στοιχεία → μόνο επιλογή (το κουμπί κάνει τα υπόλοιπα).
   const pickPayMethod = (m: 'venue' | 'card') => {
     setPayMethod(m)
+    if (m === 'venue' && buyPackId) setBuyPackIdRaw(null)
     if (m === 'venue') { if (showPayment) { setShowPayment(false); setClientSecret('') } return }
     // Viva = μετάβαση σε άλλη σελίδα → ΜΟΝΟ με το κουμπί, όχι με την επιλογή «Κάρτα».
-    if (cardProvider === 'viva') return
+    if (cardProvider === 'viva' || buyPackId) return
     if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) void handleProceedToPayment()
   }
 
@@ -1136,11 +1167,14 @@ function BookingPageContent() {
   }
   // Πρόταση πακέτου (όταν ΔΕΝ έχει ήδη κατάλληλο): το 5άρι χωρίς περιορισμό ημερών, αλλιώς το πρώτο που ταιριάζει στη μέρα.
   const packOffer = !packActive && !isRange && selectedAddons.length === 0 && packInfo && !packInfo.owned.some(o => !o.reason)
-    ? (packInfo.offers.find(o => o.washes === 5 && !o.days) || packInfo.offers.find(o => o.fitsDate) || null) : null
-  const goBuyPack = (packId?: string) => {
-    const back = `${window.location.pathname}${window.location.search.replace(/([?&])(packBought|payment_intent|payment_intent_client_secret|redirect_status)=[^&]*/g, '$1').replace(/[?&]+$/, '')}`
-    funnel('pack_upsell_click', { locationId, meta: { packId: packId || 'all' } })
-    router.push(`/packs?l=${locationId}${packId ? `&p=${packId}` : ''}&v=${vehicleType === 'SUV' ? 'suv' : 'car'}&back=${encodeURIComponent(back)}`)
+    ? (packInfo.offers.find(o => o.washes === 5 && !o.days && o.fitsDate) || packInfo.offers.find(o => o.fitsDate) || null) : null
+  const buyPack = buyPackId && packOffer && packInfo ? (packInfo.offers.find(o => o.id === buyPackId && o.fitsDate) || null) : null
+  const setBuyPackId = (id: string | null) => {
+    setBuyPackIdRaw(id)
+    // Αλλάζει το ποσό → η φόρμα κάρτας ξαναστήνεται με το σωστό intent.
+    if (showPayment) { setShowPayment(false); setClientSecret('') }
+    intentCacheRef.current = null
+    if (id) { setPayMethodRaw('card'); funnel('pack_upsell_click', { locationId, meta: { from: 'checkout', packId: id } }) }
   }
 
   const handleCashBooking = async () => {
@@ -1608,30 +1642,48 @@ function BookingPageContent() {
               })}
             </div>
           )}
-          {packOffer && (
-            <div className="mt-5 rounded-[16px] border-[1.5px] border-[#078EAD] bg-white px-3.5 py-3">
-              <div className="flex items-baseline justify-between">
-                <p className="text-[14px] font-bold text-washio-navy">🎟 {packOffer.name}</p>
-                <p className="text-[15px] font-bold text-washio-navy">{eur2(packOffer.price)}</p>
-              </div>
-              <p className="text-[12px] text-gray-600 mt-0.5">
-                {eur2(packOffer.perWash)} το πλύσιμο{packOffer.save > 0 ? ` · κερδίζεις ${eur2(packOffer.save)}` : ''} · {Math.round(packOffer.validDays / 30)} μήνες{packOffer.days ? ` · ${packOffer.days}` : ''}
-              </p>
-              <button type="button" onClick={() => goBuyPack(packOffer.id)}
-                className="mt-2.5 w-full h-10 rounded-xl text-[13px] font-semibold text-white" style={{ background: '#10182A' }}>
-                Πάρε το πακέτο και κλείσε αυτό με αυτό
-              </button>
-              {packInfo && packInfo.offers.length > 1 && (
-                <button type="button" onClick={() => goBuyPack()} className="mt-2 w-full text-[12px] font-semibold text-[#078EAD]">
-                  Δες όλα τα πακέτα
+          {packOffer && (() => {
+            // Τύπου WashBoost/Wolt+: η έκπτωση φαίνεται ΤΩΡΑ, σε αυτό το πλύσιμο. Ένα πάτημα = επιλογή.
+            const shown = buyPack || packOffer
+            const off = Math.max(0, shown.single > 0 ? shown.single - shown.perWash : shown.save / shown.washes)
+            const on = !!buyPack
+            const choices = (packInfo?.offers || []).filter(o => o.fitsDate)
+            return (
+              <div className="mt-5">
+                <button type="button" onClick={() => { setBuyPackId(on ? null : packOffer.id); selectionHaptic() }}
+                  className="w-full text-left rounded-[16px] border px-3.5 py-3 relative transition-all"
+                  style={on ? { background: '#E7F6EF', borderColor: '#0F7A5C', boxShadow: '0 0 0 1.5px #0F7A5C inset' } : { background: '#fff', borderColor: '#0F7A5C', borderStyle: 'dashed' }}>
+                  <span className={`absolute top-3 right-3 w-[20px] h-[20px] rounded-full border flex items-center justify-center ${on ? 'border-[#0F7A5C] bg-[#0F7A5C]' : 'border-gray-300 bg-white'}`}>
+                    {on && <Check size={12} strokeWidth={3} className="text-white" />}
+                  </span>
+                  <p className="text-[15px] font-bold pr-7" style={{ color: '#0F7A5C' }}>🎟 Εξοικονόμησε {eur2(shown.save)} τώρα</p>
+                  <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα</p>
+                  <p className="text-[12px] text-gray-500 mt-1">
+                    {shown.name} · {eur2(shown.price)} · ισχύει {Math.round(shown.validDays / 30)} μήνες{shown.days ? ` · ${shown.days}` : ''} · και για τα άλλα αυτοκίνητά σου
+                  </p>
                 </button>
-              )}
-            </div>
-          )}
+                {on && choices.length > 1 && (
+                  <div className="flex gap-1.5 mt-2 overflow-x-auto">
+                    {choices.map(o => (
+                      <button key={o.id} type="button" onClick={() => { setBuyPackId(o.id); selectionHaptic() }}
+                        className={`shrink-0 rounded-full px-3 h-8 text-[12px] font-semibold border ${buyPack?.id === o.id ? 'bg-[#0F7A5C] border-[#0F7A5C] text-white' : 'bg-white border-washio-border text-washio-navy'}`}>
+                        {o.washes}{o.days ? ` ${o.days}` : ''} · {eur2(o.price)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {on && (
+                  <p className="text-[11.5px] text-gray-500 mt-2 leading-snug">
+                    Πληρώνεις τώρα {eur2(shown.price)} με κάρτα. Αυτό το ραντεβού είναι το 1ο πλύσιμο. Τα υπόλοιπα {shown.washes - 1} τα κλείνεις από την εφαρμογή και στο πλυντήριο δεν πληρώνεις τίποτα.
+                  </p>
+                )}
+              </div>
+            )
+          })()}
 
           {/* Τρόπος πληρωμής — καθαρή επιλογή: στο πλυντήριο ή κάρτα */}
           {/* Μένει ορατό και όταν είναι ανοιχτή η φόρμα κάρτας → αλλαγή σε «Στο πλυντήριο» με ένα πάτημα. */}
-          {!isRange && !packActive && (
+          {!isRange && !packActive && !buyPack && (
             <div className="mt-5">
               <p className="text-[11px] font-bold text-washio-navy/70 tracking-[1.4px] uppercase mb-2">{t.payMethod}</p>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1688,7 +1740,7 @@ function BookingPageContent() {
             // DEFERRED: mode/amount/currency ΑΝΤΙ για clientSecret. Το clientSecret
             // δίνεται μόνο στο confirmPayment. (Το hybrid clientSecret+submit έσκαγε.)
             mode: 'payment',
-            amount: Math.round(cardTotal * 100),
+            amount: Math.round((buyPack ? buyPack.price : cardTotal) * 100),
             currency: 'eur',
             paymentMethodTypes: ['card'], // ίδιο με το PaymentIntent (κάρτα + wallets)
             ...(customerSessionClientSecret ? { customerSessionClientSecret } : {}),
@@ -1701,7 +1753,7 @@ function BookingPageContent() {
             }
           }}>
             <CheckoutForm
-              total={cardTotal} baseTotal={total} appliedCredit={appliedCredit} email={email} phone={phone} service={service}
+              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} email={email} phone={phone} service={service}
               formattedDate={formattedDate} slotTime={slotTime}
               clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={serviceFee}
               dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc} veh={vehicleType}
@@ -1752,12 +1804,18 @@ function BookingPageContent() {
               // «Κλείσε τώρα, πλήρωσε εκεί»: κύρια επιλογή = πληρωμή στο πλυντήριο (με κουπόνι).
               // Η κάρτα μένει ως δεύτερη επιλογή (link κάτω από το κουμπί).
               <button
-                onClick={packActive ? handlePackBooking : payMethod === 'venue' ? handleCashBooking : handleProceedToPayment}
+                onClick={packActive ? handlePackBooking : buyPack ? handleProceedToPayment : payMethod === 'venue' ? handleCashBooking : handleProceedToPayment}
                 disabled={cashLoading || vivaLoading || packBusy}
                 className="w-full h-14 rounded-2xl text-white text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.99] transition-transform" style={{ background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)', boxShadow: '0 10px 24px rgba(25,168,199,0.35)' }}
               >
                 {cashLoading || vivaLoading || packBusy ? t.confirming : packActive ? (
                   <span>🎟 Κλείσε με το πακέτο</span>
+                ) : buyPack ? (
+                  <>
+                    <span>🎟 Πάρε το πακέτο</span>
+                    <span className="w-px h-4 bg-white/25" />
+                    <span>{eur2(buyPack.price)}</span>
+                  </>
                 ) : (
                   <>
                     <span>{payMethod === 'venue' ? t.bookPayThere : t.continueCard}</span>

@@ -1,0 +1,103 @@
+// Κράτηση ραντεβού «Από πακέτο» — server-only. Κοινή για:
+//   • api/bookings/create-pack (έχει ήδη πακέτο → κλείνει ώρα)
+//   • lib/packs fulfillPackIntent (αγόρασε πακέτο ΜΕΣΑ στο checkout → η ώρα κλείνει αυτόματα)
+// Idempotent όταν δίνεται bookingRef (ίδιο ref → δεν ξαναγράφεται).
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { isReviewerEmail } from '@/lib/internal'
+import { checkSlotAvailability, shouldNotifyOwnerNow } from '@/lib/availability-server'
+import { insertBookingAtomic } from '@/lib/book-atomic'
+import { sendPush } from '@/lib/push'
+import { sendOwnerBookingEmail } from '@/lib/owner-notify'
+import { notifyAdminNewBooking } from '@/lib/admin-notify'
+import { checkinCode } from '@/lib/checkin'
+import { alertCritical } from '@/lib/alert'
+import { ownedPacks, packMismatch } from '@/lib/pack-booking'
+
+const MONTHS = ['Ιαν', 'Φεβ', 'Μαρ', 'Απρ', 'Μαΐ', 'Ιουν', 'Ιουλ', 'Αυγ', 'Σεπ', 'Οκτ', 'Νοε', 'Δεκ']
+
+export type PackBookInput = {
+  userId: string; userEmail: string | null; purchaseId: string
+  serviceId: string; locationId: string; slotDate: string; slotStartTime: string
+  carPlate: string; vehicleType: string; carModel: string; isTaxi: boolean
+  bookingRef?: string; deviceId?: string | null; clientIp?: string | null
+}
+export type PackBookResult =
+  | { ok: true; id: string; ref: string; checkin: string; left: number; packName: string; existing?: boolean }
+  | { ok: false; error: string; status: number; slotFull?: boolean }
+
+export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Promise<PackBookResult> {
+  if (b.bookingRef) {
+    const { data: ex } = await admin.from('bookings').select('id, booking_ref').eq('booking_ref', b.bookingRef).maybeSingle()
+    if (ex) return { ok: true, id: String(ex.id), ref: String(ex.booking_ref), checkin: checkinCode(String(ex.booking_ref)), left: 0, packName: '', existing: true }
+  }
+  const pack = (await ownedPacks(admin, b.userId, b.locationId)).find(p => p.id === b.purchaseId)
+  if (!pack) return { ok: false, error: 'Το πακέτο δεν βρέθηκε ή δεν είναι ενεργό', status: 404 }
+  const why = packMismatch(pack, { locationId: b.locationId, serviceId: b.serviceId, slotDate: b.slotDate, vehicleType: b.vehicleType })
+  if (why) return { ok: false, error: why, status: 409 }
+
+  const [{ data: svc }, availability] = await Promise.all([
+    admin.from('services').select('id, name, duration_minutes').eq('id', b.serviceId).eq('location_id', b.locationId).eq('is_active', true).maybeSingle(),
+    checkSlotAvailability(admin, { locationId: b.locationId, serviceId: b.serviceId, slotDate: b.slotDate, slotStartTime: b.slotStartTime }),
+  ])
+  if (!svc) return { ok: false, error: 'Άκυρη υπηρεσία', status: 400 }
+  if (!availability.ok) return { ok: false, error: availability.error || 'Η ώρα δεν είναι πλέον διαθέσιμη', status: 409, slotFull: true }
+
+  const bookingRef = b.bookingRef || 'WS-' + Math.random().toString(16).slice(2, 10).toUpperCase()
+  const inserted = await insertBookingAtomic(admin, {
+    booking_ref: bookingRef,
+    duration_minutes: Math.max(30, Number(svc.duration_minutes) || 30),
+    source: 'platform',
+    user_id: b.userId, location_id: b.locationId, service_id: b.serviceId, slot_id: null,
+    slot_date: b.slotDate, slot_start_time: b.slotStartTime,
+    car_plate: b.carPlate || null,
+    total_amount: pack.perWash, service_price: pack.perWash, addons: [], coupon_amount: 0,
+    platform_fee: 0, // η προμήθεια χρεώθηκε στην αγορά του πακέτου
+    stripe_payment_intent_id: null, stripe_payment_status: 'pack',
+    paid_at: new Date().toISOString(), status: 'confirmed',
+  })
+  if (!inserted.ok) {
+    if (inserted.code === 'DUPLICATE' && b.bookingRef) {
+      const { data: ex } = await admin.from('bookings').select('id').eq('booking_ref', bookingRef).maybeSingle()
+      if (ex) return { ok: true, id: String(ex.id), ref: bookingRef, checkin: checkinCode(bookingRef), left: 0, packName: pack.name, existing: true }
+    }
+    return { ok: false, error: inserted.message, status: inserted.code === 'SLOT_FULL' ? 409 : 500, slotFull: inserted.code === 'SLOT_FULL' }
+  }
+  const { error: redErr } = await admin.from('pack_redemptions').insert({ purchase_id: pack.id, booking_id: inserted.id })
+  if (redErr) {
+    // Χωρίς σύνδεση με το πακέτο η κράτηση θα ήταν «δωρεάν» → ακυρώνεται.
+    await admin.from('bookings').update({ status: 'cancelled', cancellation_reason: 'pack_link_failed' }).eq('id', inserted.id)
+    await alertCritical('Πακέτο: αποτυχία σύνδεσης κράτησης', `${bookingRef} · ${redErr.message}`)
+    return { ok: false, error: 'Σφάλμα. Δοκίμασε ξανά.', status: 500 }
+  }
+  try {
+    const extra: Record<string, unknown> = { device_id: b.deviceId || null, client_ip: b.clientIp || null }
+    if (b.carModel) extra.car_model = b.carModel
+    if (b.isTaxi) extra.is_taxi = true
+    await admin.from('bookings').update(extra).eq('id', inserted.id)
+  } catch { /* best-effort */ }
+
+  // Ειδοποιήσεις πλυντηρίου (ίδια λογική με κάρτα/μετρητά).
+  const { data: loc } = await admin.from('locations').select('name, owner_id').eq('id', b.locationId).maybeSingle()
+  const vehicleLine = [b.carModel, b.carPlate, b.isTaxi ? '🚕 ΤΑΞΙ' : ''].filter(Boolean).join(' · ')
+  const d = new Date(b.slotDate)
+  if (!isReviewerEmail(b.userEmail)) {
+    if (await shouldNotifyOwnerNow(admin, b.locationId, b.slotDate)) {
+      await sendPush((loc as { owner_id?: string } | null)?.owner_id, {
+        title: '🎟 Νέα κράτηση — ΑΠΟ ΠΑΚΕΤΟ (προπληρωμένη)',
+        body: `Μην εισπράξεις τίποτα • ${svc.name} • ${d.getDate()} ${MONTHS[d.getMonth()]} ${b.slotStartTime.slice(0, 5)}${vehicleLine ? ' • ' + vehicleLine : ''}`,
+        url: `/dashboard?booking=${inserted.id}`,
+      })
+    }
+    await sendOwnerBookingEmail(admin, {
+      ownerId: (loc as { owner_id?: string } | null)?.owner_id, locationId: b.locationId, locationName: loc?.name,
+      bookingRef, serviceName: `${svc.name} · από πακέτο`, slotDate: b.slotDate, slotStartTime: b.slotStartTime, carPlate: vehicleLine,
+      total: pack.perWash, isCash: false, addons: [],
+    })
+  }
+  await notifyAdminNewBooking({
+    bookingRef, locationName: loc?.name || '—', serviceName: `${svc.name} (πακέτο)`,
+    slotDate: b.slotDate, slotTime: b.slotStartTime, total: pack.perWash, coupon: 0, method: 'card', customerEmail: b.userEmail,
+  }).catch(() => {})
+
+  return { ok: true, id: inserted.id, ref: bookingRef, checkin: checkinCode(bookingRef), left: pack.available - 1, packName: pack.name }
+}
