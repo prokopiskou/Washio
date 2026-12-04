@@ -1671,7 +1671,7 @@ function BookingPageContent() {
                     <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα{shown.days ? ` (${shown.days})` : ''}</p>
                   </>)}
                   <p className="text-[12px] text-gray-500 mt-1">
-                    {shown.name} · {eur2(shown.price)} · ισχύει {Math.round(shown.validDays / 30)} μήνες{shown.days ? ` · ${shown.days}` : ''} · και για τα άλλα αυτοκίνητά σου
+                    {shown.name} · {eur2(shown.price)} · ισχύει για {Math.round(shown.validDays / 30)} μήνες{shown.days ? ` · ${shown.days}` : ''} · και για τα άλλα αυτοκίνητά σου
                   </p>
                 </button>
                 {on && choices.length > 1 && (

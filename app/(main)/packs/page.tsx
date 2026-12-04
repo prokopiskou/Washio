@@ -236,8 +236,8 @@ function PacksInner() {
               </div>
               <p className="mt-1 text-[13px] text-gray-500">
                 {p.washes === 1
-                  ? `1 πλύσιμο · όποτε θες · ισχύει ${Math.max(1, Math.round(p.validDays / 30))} ${Math.round(p.validDays / 30) > 1 ? 'μήνες' : 'μήνα'}`
-                  : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''}{p.days ? ` · ${p.days}` : ''} · ισχύει {Math.round(p.validDays / 30)} μήνες</>}
+                  ? `1 πλύσιμο · όποτε θες · ισχύει για ${Math.max(1, Math.round(p.validDays / 30))} ${Math.round(p.validDays / 30) > 1 ? 'μήνες' : 'μήνα'}`
+                  : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''}{p.days ? ` · ${p.days}` : ''} · ισχύει για {Math.round(p.validDays / 30)} μήνες</>}
               </p>
               {p.save > 0 && <p className="mt-2 inline-block rounded-full px-2.5 py-1 text-[12px] font-semibold" style={{ background: '#E7F6EF', color: '#0F7A5C' }}>Κερδίζεις {eur(p.save)}</p>}
             </button>
