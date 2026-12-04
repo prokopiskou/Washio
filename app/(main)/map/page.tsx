@@ -418,6 +418,7 @@ function MapPageContent() {
   const wxBy = new Map(wx.map(d => [d.date, d]))
   // Διαθεσιμότητα ανά μέρα (7 μέρες) για το επιλεγμένο πλυντήριο/υπηρεσία: 'closed' (κλειστό, π.χ. Κυριακή)
   // · 'full' (γεμάτο) · 'free'. Οι μη διαθέσιμες μέρες φαίνονται γκρι — να μη νομίζει ο πελάτης ότι είναι ανοιχτό.
+  const [svcAtEnd, setSvcAtEnd] = useState(false) // swipe υπηρεσιών έφτασε στο τέλος → κρύβεται το βελάκι
   const [dayAvail, setDayAvail] = useState<{ key: string; map: Record<string, 'closed' | 'full' | 'free'> } | null>(null)
   const dowOf = (ymd: string) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
   // Κυριακή (τα περισσότερα κλειστά) και σήμερα μετά τις 17:00 δεν προτείνονται.
@@ -849,6 +850,9 @@ function MapPageContent() {
     loadRating()
   }, [selectedLocation])
 
+  // Νέο πλυντήριο → το βελάκι των υπηρεσιών ξαναφαίνεται.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setSvcAtEnd(false) }, [selectedLocation?.id])
   useEffect(() => {
     if (!selectedLocation || !selectedService) return
     const locId = selectedLocation.id
@@ -1864,7 +1868,9 @@ function MapPageContent() {
               {/* Χωρίς όχημα → καμία υπηρεσία (πρώτα «Τι όχημα έχεις;») */}
               {/* Πάντα ορατές οι 4 πρώτες (Μέσα, Έξω, Μέσα & Έξω, Βιολογικός — compareServices).
                   Περισσότερες (>4) → οι υπόλοιπες με οριζόντιο scroll (snap) δεξιά. */}
-              {carChoice && <div className={visibleServices.length > 4 ? 'flex gap-2 mb-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory -mx-5 px-5 scroll-px-5 overscroll-x-contain' : 'flex gap-2 mb-3'} style={visibleServices.length > 4 ? { WebkitOverflowScrolling: 'touch' } : undefined}>
+              {carChoice && <div className="relative">
+              <div key={`svc-${selectedLocation.id}`} className={visibleServices.length > 4 ? 'flex gap-2 mb-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory -mx-5 px-5 scroll-px-5 overscroll-x-contain' : 'flex gap-2 mb-3'} style={visibleServices.length > 4 ? { WebkitOverflowScrolling: 'touch' } : undefined}
+                onScroll={visibleServices.length > 4 ? (e => { const el = e.currentTarget; setSvcAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 8) }) : undefined}>
                 {visibleServices.map(s => {
                   const price = priceLabel(s)
                   const base = Number(listPriceFor(s)) || 0
@@ -1897,6 +1903,14 @@ function MapPageContent() {
                     </button>
                   )
                 })}
+              </div>
+              {/* Αχνό βελάκι δεξιά: υπάρχουν κι άλλες υπηρεσίες → swipe. Χάνεται όταν φτάσει στο τέλος. */}
+              {visibleServices.length > 4 && !svcAtEnd && (
+                <div aria-hidden className="pointer-events-none absolute top-0 bottom-3 -right-5 w-12 flex items-center justify-end pr-1.5"
+                  style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.92) 70%)' }}>
+                  <ChevronRight size={18} className="text-gray-400 animate-[svcNudge_1.6s_ease-in-out_3]" />
+                </div>
+              )}
               </div>}
 
               {/* Μέρες + καιρός (7 μέρες) — η «Ιδανική» με αχνό πλαίσιο */}

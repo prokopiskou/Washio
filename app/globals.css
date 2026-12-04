@@ -197,3 +197,6 @@ button:active, a:active, [role="button"]:active {
 }
 .washio-attn { animation: washio-attn 0.9s cubic-bezier(.28,.84,.42,1) 0.35s 2 both; }
 @media (prefers-reduced-motion: reduce) { .washio-attn { animation: none; } }
+
+/* Χάρτης: αχνό βελάκι «υπάρχουν κι άλλες υπηρεσίες» — μικρή κίνηση δεξιά (3 φορές). */
+@keyframes svcNudge { 0%, 100% { transform: translateX(0); opacity: .55 } 50% { transform: translateX(4px); opacity: 1 } }
