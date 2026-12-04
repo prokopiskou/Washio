@@ -416,6 +416,9 @@ function MapPageContent() {
     return out
   })()
   const wxBy = new Map(wx.map(d => [d.date, d]))
+  // Διαθεσιμότητα ανά μέρα (7 μέρες) για το επιλεγμένο πλυντήριο/υπηρεσία: 'closed' (κλειστό, π.χ. Κυριακή)
+  // · 'full' (γεμάτο) · 'free'. Οι μη διαθέσιμες μέρες φαίνονται γκρι — να μη νομίζει ο πελάτης ότι είναι ανοιχτό.
+  const [dayAvail, setDayAvail] = useState<{ key: string; map: Record<string, 'closed' | 'full' | 'free'> } | null>(null)
   const dowOf = (ymd: string) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
   // Κυριακή (τα περισσότερα κλειστά) και σήμερα μετά τις 17:00 δεν προτείνονται.
   const bestYmd = bestWashDay(wx, ymd => dowOf(ymd) === 0 || (ymd === getTodayValue() && athensMinutesOfDay() >= 17 * 60))
@@ -845,6 +848,48 @@ function MapPageContent() {
     loadServices()
     loadRating()
   }, [selectedLocation])
+
+  useEffect(() => {
+    if (!selectedLocation || !selectedService) return
+    const locId = selectedLocation.id
+    const from = getTodayValue()
+    const to = addDaysYmd(from, 13)
+    const dur = Math.max(30, locationServices.find(s => s.id === selectedService)?.duration_minutes || 30)
+    const key = `${locId}|${from}`
+    let cancelled = false
+    const compute = (data: NextCache) => {
+      const map: Record<string, 'closed' | 'full' | 'free'> = {}
+      for (let i = 0; i < 7; i++) {
+        const d = addDaysYmd(from, i)
+        const dow = weekdayMon1FromYmd(d)
+        const computed = computeSlots({
+          dayHours: data.hours.find(h => h.day_of_week === dow) || null,
+          exception: data.excs.find(e => e.exception_date === d) as HoursException,
+          bookings: data.bks.filter(b => b.slot_date === d) as OccupancyBooking[],
+          capacity: data.capacity, durationMinutes: dur, isToday: d === from, nowMinutes: athensMinutesOfDay(),
+        })
+        map[d] = computed.some(s => s.available) ? 'free' : computed.length === 0 ? 'closed' : 'full'
+      }
+      if (!cancelled) setDayAvail({ key: `${locId}|${selectedService}`, map })
+    }
+    const cached = nextCacheRef.current[key]
+    if (cached) { compute(cached); return () => { cancelled = true } }
+    ;(async () => {
+      const supabase = createClient()
+      const [{ data: hoursAll }, { data: excs }, { data: bks }, { data: capRow }] = await Promise.all([
+        supabase.from('location_hours').select('day_of_week, open_time, close_time, open_time2, close_time2, is_closed').eq('location_id', locId),
+        supabase.from('location_hours_exceptions').select('exception_date, periods, is_closed, closed_from, closed_to').eq('location_id', locId).gte('exception_date', from).lte('exception_date', to),
+        supabase.rpc('busy_slots', { p_from: from, p_to: to, p_location: locId }),
+        supabase.from('locations').select('capacity').eq('id', locId).maybeSingle(),
+      ])
+      if (cancelled) return
+      const data = { hours: (hoursAll || []) as NextCache['hours'], excs: (excs || []) as NextCache['excs'], bks: (bks || []) as NextCache['bks'], capacity: Math.max(1, Number(capRow?.capacity) || 1) }
+      nextCacheRef.current[key] = data
+      compute(data)
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLocation?.id, selectedService, locationServices])
 
   useEffect(() => {
     if (!selectedLocation) return
@@ -1867,15 +1912,20 @@ function MapPageContent() {
                         const sel = ymd === cur
                         const w = wxBy.get(ymd)
                         const best = ymd === bestYmd
+                        const av = dayAvail && dayAvail.key === `${selectedLocation.id}|${selectedService}` ? dayAvail.map[ymd] : undefined
+                        const off = av === 'closed' || av === 'full'
                         return (
-                          <button key={ymd} onClick={() => pickSheetDay(ymd)}
+                          <button key={ymd} onClick={() => { if (!off) pickSheetDay(ymd) }} disabled={off} aria-disabled={off}
                             className={`relative shrink-0 w-[46px] h-[62px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all ${
-                              sel ? 'bg-washio-navy border-washio-navy text-white'
+                              off ? 'bg-gray-50 border-gray-100 text-gray-300'
+                                : sel ? 'bg-washio-navy border-washio-navy text-white'
                                 : best ? 'bg-cyan-50/60 border-dashed border-cyan-500/60 text-washio-navy'
                                 : 'bg-white border-washio-border text-washio-navy'}`}>
-                            <span className={`text-[9.5px] uppercase tracking-wide ${sel ? 'text-white/70' : 'text-gray-400'}`}>{t.wkd[dowOf(ymd)]}</span>
-                            <span className="text-[15px] font-semibold leading-none">{Number(ymd.slice(8, 10))}</span>
-                            {w && <span className="text-[12px] leading-none">{wxEmoji(w.kind)}</span>}
+                            <span className={`text-[9.5px] uppercase tracking-wide ${off ? 'text-gray-300' : sel ? 'text-white/70' : 'text-gray-400'}`}>{t.wkd[dowOf(ymd)]}</span>
+                            <span className={`text-[15px] font-semibold leading-none ${off ? 'line-through' : ''}`}>{Number(ymd.slice(8, 10))}</span>
+                            {off
+                              ? <span className="text-[8.5px] font-semibold leading-none text-gray-400">{av === 'closed' ? (locale === 'en' ? 'closed' : 'κλειστό') : (locale === 'en' ? 'full' : 'γεμάτο')}</span>
+                              : w && <span className="text-[12px] leading-none">{wxEmoji(w.kind)}</span>}
                             {best && (
                               <span className={`absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 rounded-full text-[7.5px] font-bold uppercase tracking-wide whitespace-nowrap ${sel ? 'bg-white text-washio-navy' : 'bg-cyan-600 text-white'}`}>{t.bestDay}</span>
                             )}
@@ -1936,7 +1986,10 @@ function MapPageContent() {
                   </button>
                 ) : (
                   <div className="flex-1 bg-gray-100 text-gray-400 text-sm font-medium py-3.5 rounded-[14px] flex items-center justify-center">
-                    {t.pickService}
+                    {/* Λέει τι ΛΕΙΠΕΙ: υπηρεσία → ώρα (ή άλλη μέρα αν η μέρα δεν έχει ώρες). */}
+                    {!selectedService ? t.pickService
+                      : visibleSlots.length === 0 && !findingNext ? (locale === 'en' ? 'Pick another day' : 'Διάλεξε άλλη μέρα')
+                      : t.pickTime}
                   </div>
                 )}
                 <button
