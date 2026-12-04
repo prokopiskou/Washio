@@ -26,23 +26,37 @@ export async function GET(req: NextRequest) {
   if (loc?.is_tunnel) return NextResponse.json({ owned: [], offers: [] }) // τα τούνελ έχουν δική τους ροή
 
   const suv = isSuv(vehicleType)
-  const { data: packs } = await admin.from('wash_packs')
-    .select('id, name, washes, price, valid_days, vehicle_class, allowed_dows, services(price, price_suv)')
-    .eq('location_id', locationId).eq('service_id', serviceId).eq('is_active', true).gt('washes', 1).order('sort_order')
   const dow = /^\d{4}-\d{2}-\d{2}$/.test(slotDate) ? isoDow(slotDate) : 0
-  const offers = ((packs || []) as Record<string, unknown>[])
-    .filter(p => (suv ? p.vehicle_class !== 'car' : p.vehicle_class !== 'suv'))
-    .map(p => {
-      const s = (p.services || {}) as { price?: number; price_suv?: number | null }
-      const single = Number(suv && s.price_suv != null ? s.price_suv : s.price) || 0
-      const washes = Number(p.washes), price = Number(p.price)
-      const dows = (p.allowed_dows as number[] | null) || null
-      return {
-        id: p.id, name: p.name, washes, price, validDays: p.valid_days, perWash: +(price / washes).toFixed(2), single,
-        save: single > 0 ? Math.max(0, +(single * washes - price).toFixed(2)) : 0,
-        days: DOW_LABEL(dows), fitsDate: !dows || !dow || dows.includes(dow), vehicleClass: p.vehicle_class,
-      }
-    })
+  type PackRowQ = { id: string; name: string; washes: number; price: number; valid_days: number; vehicle_class: string; allowed_dows: number[] | null; service_id: string; services: { name?: string; price?: number; price_suv?: number | null } | null }
+  const { data: allPacks } = await admin.from('wash_packs')
+    .select('id, name, washes, price, valid_days, vehicle_class, allowed_dows, service_id, services(name, price, price_suv)')
+    .eq('location_id', locationId).eq('is_active', true).gt('washes', 1).order('sort_order')
+  const rows = ((allPacks || []) as unknown as PackRowQ[]).filter(p => (suv ? p.vehicle_class !== 'car' : p.vehicle_class !== 'suv'))
+  const toOffer = (p: PackRowQ, extra: Record<string, unknown> = {}) => {
+    const s = p.services || {}
+    const single = Number(suv && s.price_suv != null ? s.price_suv : s.price) || 0
+    const washes = Number(p.washes), price = Number(p.price)
+    const dows = p.allowed_dows || null
+    return {
+      id: p.id, name: p.name, washes, price, validDays: p.valid_days, perWash: +(price / washes).toFixed(2), single,
+      save: single > 0 ? Math.max(0, +(single * washes - price).toFixed(2)) : 0,
+      days: DOW_LABEL(dows), fitsDate: !dows || !dow || dows.includes(dow), vehicleClass: p.vehicle_class,
+      serviceId: p.service_id, serviceName: s.name || '', ...extra,
+    }
+  }
+  let offers = rows.filter(p => p.service_id === serviceId).map(p => toOffer(p))
+
+  // Αναβάθμιση: διάλεξε φθηνότερη υπηρεσία (π.χ. «Έξω» 14€) και το πλυντήριο έχει πακέτα για άλλη
+  // (π.χ. «Μέσα & Έξω») → «Με πακέτο, Μέσα & Έξω 15,30€ — μόνο 1,30€ παραπάνω». Το ραντεβού γίνεται αυτή η υπηρεσία.
+  if (!offers.length && rows.length) {
+    const { data: cur } = await admin.from('services').select('name, price, price_suv, is_range').eq('id', serviceId).eq('location_id', locationId).maybeSingle()
+    const curPrice = Number(suv && cur?.price_suv != null ? cur.price_suv : cur?.price) || 0
+    if (cur && !cur.is_range && curPrice > 0) {
+      offers = rows.filter(p => p.service_id !== serviceId)
+        .map(p => toOffer(p, { upgrade: true, fromName: cur.name, fromPrice: curPrice }))
+        .filter(o => o.perWash > curPrice * 0.9 && o.perWash - curPrice <= 5) // λογική αναβάθμιση, όχι άσχετη υπηρεσία
+    }
+  }
 
   const sb = await createServerClient()
   const { data: { user } } = await sb.auth.getUser()
@@ -57,7 +71,8 @@ export async function GET(req: NextRequest) {
   }
 
   const owned = (await ownedPacks(admin, user.id, locationId))
-    .filter(p => p.serviceId === serviceId)
-    .map(p => ({ ...p, reason: /^\d{4}-\d{2}-\d{2}$/.test(slotDate) ? packMismatch(p, { locationId, serviceId, slotDate, vehicleType }) : null, days: DOW_LABEL(p.dows) }))
+    // Και πακέτα άλλης υπηρεσίας (αναβάθμιση: έχει πακέτο Μέσα & Έξω, διάλεξε Έξω → κλείνει Μέσα & Έξω).
+    .filter(p => p.serviceId === serviceId || offers.some(o => (o as { upgrade?: boolean }).upgrade && o.serviceId === p.serviceId))
+    .map(p => ({ ...p, reason: /^\d{4}-\d{2}-\d{2}$/.test(slotDate) ? packMismatch(p, { locationId, serviceId: p.serviceId, slotDate, vehicleType }) : null, days: DOW_LABEL(p.dows), upgrade: p.serviceId !== serviceId }))
   return NextResponse.json({ owned, offers }, { headers: { 'Cache-Control': 'private, no-store' } })
 }

@@ -491,8 +491,8 @@ function BookingPageContent() {
   const [vivaLoading, setVivaLoading] = useState(false)
   // ── Πακέτα (πλυντήρια με ραντεβού, lib/pack-booking) ──
   // owned: πακέτα του χρήστη για αυτή την υπηρεσία (reason = γιατί ΔΕΝ ταιριάζει) · offers: για την πρόταση.
-  type OwnedPackT = { id: string; name: string; available: number; reason: string | null; days?: string; expiresAt: string }
-  type OfferPackT = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; days: string; fitsDate: boolean }
+  type OwnedPackT = { id: string; name: string; available: number; reason: string | null; days?: string; expiresAt: string; serviceId?: string; upgrade?: boolean }
+  type OfferPackT = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; serviceId?: string; serviceName?: string; upgrade?: boolean; fromName?: string; fromPrice?: number; validDays: number; days: string; fitsDate: boolean }
   const [packInfo, setPackInfo] = useState<{ owned: OwnedPackT[]; offers: OfferPackT[] } | null>(null)
   const [usePackId, setUsePackId] = useState<string | null>(null)
   // «Πάρε το πακέτο» ΜΕΣΑ στο checkout: πληρώνει το πακέτο και αυτή η ώρα κλείνει ως 1ο πλύσιμο.
@@ -1041,7 +1041,7 @@ function BookingPageContent() {
         const res = await fetch('/api/packs/intent', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ packId: buyPack.id, book: {
-            serviceId: service.id, locationId, slotDate: dateStr, slotStartTime: slotTime,
+            serviceId: (buyPack.upgrade && buyPack.serviceId) || service.id, locationId, slotDate: dateStr, slotStartTime: slotTime,
             carPlate: plate, vehicleType, carModel, isTaxi,
           } }),
         })
@@ -1135,6 +1135,7 @@ function BookingPageContent() {
 
   // Πακέτο: ισχύει χωρίς πρόσθετα (τα πρόσθετα δεν περιλαμβάνονται). Ο server ξαναελέγχει τα πάντα.
   const packActive = !!usePackId && selectedAddons.length === 0 && !!packInfo?.owned.some(o => o.id === usePackId && !o.reason)
+  const usedPack = packInfo?.owned.find(o => o.id === usePackId) || null
   const handlePackBooking = async () => {
     if (!service || !usePackId || packBusy || !canProceed) return
     mediumTap()
@@ -1146,7 +1147,8 @@ function BookingPageContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          purchaseId: usePackId, serviceId: service.id, locationId, slotDate: dateStr, slotStartTime: slotTime,
+          // Αναβάθμιση (π.χ. διάλεξε «Έξω», έχει πακέτο «Μέσα & Έξω») → το ραντεβού γίνεται η υπηρεσία του πακέτου.
+          purchaseId: usePackId, serviceId: (usedPack?.upgrade && usedPack.serviceId) || service.id, locationId, slotDate: dateStr, slotStartTime: slotTime,
           carPlate: plate, vehicleType, carModel, isTaxi,
         }),
       })
@@ -1155,7 +1157,7 @@ function BookingPageContent() {
         errorHaptic(); alert(data.error || t.couldNotBook); setPackBusy(false); return
       }
       const q = new URLSearchParams({
-        email, date: formattedDate, time: slotTime, service: `${service.name} · από πακέτο`,
+        email, date: formattedDate, time: slotTime, service: `${(usedPack?.upgrade && packInfo?.offers.find(o => o.serviceId === usedPack.serviceId)?.serviceName) || service.name} · από πακέτο`,
         plate, total: '0', ref: data.ref, method: 'pack',
         d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''),
         ...(data.checkin ? { cc: String(data.checkin) } : {}),
@@ -1637,6 +1639,7 @@ function BookingPageContent() {
                     </span>
                     <p className="text-[14px] font-bold text-washio-navy">{ok ? '🎟 Από το πακέτο σου' : '🎟 Πληρωμή με πακέτο · μη διαθέσιμη'}</p>
                     <p className="text-[12px] text-gray-600 mt-0.5">{o.name} · έμειναν {o.available}{o.days ? ` · ${o.days}` : ''}</p>
+                    {ok && o.upgrade && <p className="text-[12px] mt-0.5 font-semibold text-washio-navy">Το ραντεβού γίνεται {packInfo.offers.find(x => x.serviceId === o.serviceId)?.serviceName || 'η υπηρεσία του πακέτου'}.</p>}
                     {!ok && <p className="text-[12px] mt-1 font-medium text-amber-700">{o.reason || 'Τα πρόσθετα δεν περιλαμβάνονται στο πακέτο. Βγάλε τα πρόσθετα για να κλείσεις από το πακέτο.'}</p>}
                     {active && <p className="text-[12px] mt-1 font-semibold" style={{ color: '#0F7A5C' }}>Δεν πληρώνεις τίποτα, ούτε στο πλυντήριο.</p>}
                   </button>
@@ -1658,8 +1661,15 @@ function BookingPageContent() {
                   <span className={`absolute top-3 right-3 w-[20px] h-[20px] rounded-full border flex items-center justify-center ${on ? 'border-[#0F7A5C] bg-[#0F7A5C]' : 'border-gray-300 bg-white'}`}>
                     {on && <Check size={12} strokeWidth={3} className="text-white" />}
                   </span>
-                  <p className="text-[15px] font-bold pr-7" style={{ color: '#0F7A5C' }}>🎟 Εξοικονόμησε {eur2(shown.save)} τώρα</p>
-                  <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα{shown.days ? ` (${shown.days})` : ''}</p>
+                  {shown.upgrade ? (<>
+                    <p className="text-[15px] font-bold pr-7" style={{ color: '#0F7A5C' }}>🎟 Με πακέτο, {shown.serviceName} {eur2(shown.perWash)}</p>
+                    <p className="text-[13px] font-semibold text-washio-navy mt-0.5">{shown.perWash > (shown.fromPrice || 0)
+                      ? `Μόνο ${eur2(shown.perWash - (shown.fromPrice || 0))} παραπάνω από το ${shown.fromName} που διάλεξες`
+                      : `Πλήρες πλύσιμο φθηνότερα από το ${shown.fromName} που διάλεξες (−${eur2((shown.fromPrice || 0) - shown.perWash)})`}{shown.days ? ` · ${shown.days}` : ''}</p>
+                  </>) : (<>
+                    <p className="text-[15px] font-bold pr-7" style={{ color: '#0F7A5C' }}>🎟 Εξοικονόμησε {eur2(shown.save)} τώρα</p>
+                    <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα{shown.days ? ` (${shown.days})` : ''}</p>
+                  </>)}
                   <p className="text-[12px] text-gray-500 mt-1">
                     {shown.name} · {eur2(shown.price)} · ισχύει {Math.round(shown.validDays / 30)} μήνες{shown.days ? ` · ${shown.days}` : ''} · και για τα άλλα αυτοκίνητά σου
                   </p>
@@ -1676,7 +1686,7 @@ function BookingPageContent() {
                 )}
                 {on && (
                   <p className="text-[11.5px] text-gray-500 mt-2 leading-snug">
-                    Πληρώνεις τώρα {eur2(shown.price)} με κάρτα. Αυτό το ραντεβού είναι το 1ο πλύσιμο. Τα υπόλοιπα {shown.washes - 1} τα κλείνεις από την εφαρμογή και στο πλυντήριο δεν πληρώνεις τίποτα.
+                    Πληρώνεις τώρα {eur2(shown.price)} με κάρτα. Αυτό το ραντεβού {shown.upgrade ? `γίνεται ${shown.serviceName} και ` : ''}είναι το 1ο πλύσιμο. Τα υπόλοιπα {shown.washes - 1} τα κλείνεις από την εφαρμογή και στο πλυντήριο δεν πληρώνεις τίποτα.
                   </p>
                 )}
               </div>
@@ -1755,7 +1765,7 @@ function BookingPageContent() {
             }
           }}>
             <CheckoutForm
-              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} email={email} phone={phone} service={service}
+              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} email={email} phone={phone} service={buyPack?.upgrade && buyPack.serviceName ? { ...service, name: buyPack.serviceName } : service}
               formattedDate={formattedDate} slotTime={slotTime}
               clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={serviceFee}
               dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc} veh={vehicleType}
