@@ -473,6 +473,10 @@ function BookingPageContent() {
   const [plate, setPlate] = useState('')
   const [phone, setPhone] = useState('')
   const [selectedAddons, setSelectedAddons] = useState<string[]>([])
+  // Υπενθύμιση φαρμακείου (νόμος: νέο φαρμακείο υποχρεωτικό από 1/1/2027) στο τελευταίο βήμα — μία φορά.
+  const [kitModal, setKitModal] = useState<null | 'cash' | 'card'>(null)
+  const kitAskedRef = useRef(false)
+  const [kitResume, setKitResume] = useState<null | 'cash' | 'card'>(null)
   const [showPayment, setShowPayment] = useState(false)
   const [clientSecret, setClientSecret] = useState('')
   const [customerSessionClientSecret, setCustomerSessionClientSecret] = useState<string | undefined>(undefined)
@@ -1130,7 +1134,7 @@ function BookingPageContent() {
     if (m === 'venue') { if (showPayment) { setShowPayment(false); setClientSecret('') } return }
     // Viva = μετάβαση σε άλλη σελίδα → ΜΟΝΟ με το κουμπί, όχι με την επιλογή «Κάρτα».
     if (cardProvider === 'viva' || buyPackId) return
-    if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) void handleProceedToPayment()
+    if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) withKit('card')
   }
 
   // Πακέτο: ισχύει χωρίς πρόσθετα (τα πρόσθετα δεν περιλαμβάνονται). Ο server ξαναελέγχει τα πάντα.
@@ -1179,6 +1183,26 @@ function BookingPageContent() {
     if (showPayment) { setShowPayment(false); setClientSecret('') }
     intentCacheRef.current = null
     if (id) { setPayMethodRaw('card'); funnel('pack_upsell_click', { locationId, meta: { from: 'checkout', packId: id } }) }
+  }
+
+  // Πλυντήριο με «φαρμακείο» στα πρόσθετα → πριν την κράτηση/πληρωμή: «Πρόσθεσέ το με ένα κλικ».
+  const firstAid = addons.find(a => /φαρμακ/i.test(a.name) && a.price > 0) || null
+  const withKit = (method: 'cash' | 'card') => {
+    const show = !!firstAid && !kitAskedRef.current && !selectedAddons.includes(firstAid.id)
+      && !packActive && !buyPack && !isRange && athensToday() <= '2026-12-31'
+    if (show) { setKitModal(method); return }
+    if (method === 'cash') void handleCashBooking(); else void handleProceedToPayment()
+  }
+  const kitAnswer = (add: boolean) => {
+    const m = kitModal
+    kitAskedRef.current = true
+    setKitModal(null)
+    if (!m) return
+    if (add && firstAid) {
+      selectionHaptic()
+      setSelectedAddons(prev => prev.includes(firstAid.id) ? prev : [...prev, firstAid.id])
+      setKitResume(m) // συνεχίζει ΜΕΤΑ το render, με το νέο ποσό (φρέσκο state)
+    } else if (m === 'cash') void handleCashBooking(); else void handleProceedToPayment()
   }
 
   const handleCashBooking = async () => {
@@ -1232,6 +1256,14 @@ function BookingPageContent() {
       setCashLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (!kitResume) return
+    const m = kitResume
+    setKitResume(null)
+    if (m === 'cash') void handleCashBooking(); else void handleProceedToPayment()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kitResume, selectedAddons])
 
   const handleVehicleChange = (value: string) => {
     setSelectedVehicleId(value)
@@ -1744,6 +1776,29 @@ function BookingPageContent() {
           </div>
         </div>
 
+        {/* Υπενθύμιση φαρμακείου (νόμος 1/1/2027) — ένα κλικ = μπαίνει στο καλάθι, συνεχίζει με το νέο ποσό. */}
+        {kitModal && firstAid && (
+          <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40" onClick={() => kitAnswer(false)}>
+            <div className="w-full max-w-md rounded-t-[24px] bg-white px-5 pt-5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 20px)' }} onClick={e => e.stopPropagation()}>
+              <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-gray-200" />
+              <p className="text-[28px] leading-none">🩹</p>
+              <h3 className="mt-2 text-[18px] font-bold text-washio-navy">Έχεις το νέο φαρμακείο αυτοκινήτου;</h3>
+              <p className="mt-1.5 text-[14px] leading-snug text-gray-600">
+                Από <b>1/1/2027</b> το νέο φαρμακείο (16 είδη) είναι υποχρεωτικό σε κάθε αυτοκίνητο. Πάρ’ το μαζί με το πλύσιμο. Σου το δίνουν στο πλυντήριο.
+              </p>
+              <div className="mt-3 flex items-center justify-between rounded-2xl border border-washio-border px-3.5 py-3">
+                <span className="text-[14px] font-semibold text-washio-navy">{firstAid.name}</span>
+                <span className="text-[16px] font-bold text-washio-navy">{eur2(firstAid.price)}</span>
+              </div>
+              <button onClick={() => kitAnswer(true)}
+                className="mt-4 w-full h-13 rounded-2xl text-white text-[15px] font-semibold" style={{ height: 52, background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)' }}>
+                Πρόσθεσέ το · +{eur2(firstAid.price)}
+              </button>
+              <button onClick={() => kitAnswer(false)} className="mt-2 w-full h-11 text-[14px] font-medium text-gray-500">Όχι, ευχαριστώ</button>
+            </div>
+          </div>
+        )}
+
         {/* Payment */}
         {showPayment && clientSecret && !packActive ? (
           <>
@@ -1780,7 +1835,7 @@ function BookingPageContent() {
               <div className="flex-1 h-px bg-gray-100" />
             </div>
             <button
-              onClick={handleCashBooking}
+              onClick={() => withKit('cash')}
               disabled={cashLoading}
               className="w-full h-12 rounded-xl border-[1.5px] border-[#078EAD] bg-white text-[14px] font-semibold text-[#078EAD] flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.99] transition-transform"
             >
@@ -1816,7 +1871,7 @@ function BookingPageContent() {
               // «Κλείσε τώρα, πλήρωσε εκεί»: κύρια επιλογή = πληρωμή στο πλυντήριο (με κουπόνι).
               // Η κάρτα μένει ως δεύτερη επιλογή (link κάτω από το κουμπί).
               <button
-                onClick={packActive ? handlePackBooking : buyPack ? handleProceedToPayment : payMethod === 'venue' ? handleCashBooking : handleProceedToPayment}
+                onClick={packActive ? handlePackBooking : buyPack ? handleProceedToPayment : payMethod === 'venue' ? () => withKit('cash') : () => withKit('card')}
                 disabled={cashLoading || vivaLoading || packBusy}
                 className="w-full h-14 rounded-2xl text-white text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.99] transition-transform" style={{ background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)', boxShadow: '0 10px 24px rgba(25,168,199,0.35)' }}
               >
