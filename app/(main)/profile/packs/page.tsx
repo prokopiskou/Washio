@@ -8,7 +8,7 @@ import { useSwipeBack } from '@/lib/useSwipeBack'
 import { CheckinQR, cachedQr, storeQr } from '@/components/CheckinQR'
 import { funnel } from '@/lib/funnel'
 
-type MyPack = { id: string; name: string; total: number; left: number; expiresAt: string; location: string; address: string; locationId: string; usable: boolean; fresh: boolean; status: string }
+type MyPack = { id: string; name: string; total: number; left: number; expiresAt: string; location: string; address: string; locationId: string; usable: boolean; fresh: boolean; status: string; tunnel?: boolean; slug?: string }
 
 function fmtDate(iso: string) {
   const d = new Date(iso)
@@ -57,7 +57,7 @@ function Inner() {
   const autoRef = useRef(false)
   useEffect(() => {
     if (autoRef.current || sp.get('auto') !== '1' || !packs) return
-    const p = packs.find(x => x.fresh && x.usable && x.total === 1)
+    const p = packs.find(x => x.fresh && x.usable && x.total === 1 && x.tunnel !== false)
     if (p) { autoRef.current = true; void use(p) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [packs, sp])
@@ -100,6 +100,12 @@ function Inner() {
                 {qr.ref && <p className="font-mono text-[12px] text-gray-400">{qr.ref}</p>}
                 <p className="mt-1 text-center text-[12px] text-gray-400">Ισχύει σήμερα. Αν δεν σκαναριστεί, το πλύσιμο δεν χρεώνεται.</p>
               </div>
+            ) : p.usable && p.tunnel === false ? (
+              // Πλυντήριο με ραντεβού: κλείνεις ώρα και στην πληρωμή διαλέγεις «Από το πακέτο».
+              <button onClick={() => router.push(p.slug ? `/locations/${p.slug}` : '/map')}
+                className="mt-4 w-full rounded-2xl py-3.5 text-[15px] font-semibold text-white" style={{ background: '#10182A' }}>
+                Κλείσε ραντεβού
+              </button>
             ) : p.usable ? (
               <button onClick={() => use(p)} disabled={!!busy}
                 className="mt-4 w-full rounded-2xl py-3.5 text-[15px] font-semibold text-white disabled:opacity-60" style={{ background: '#10182A' }}>

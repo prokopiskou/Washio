@@ -354,10 +354,12 @@ function MapPageContent() {
   // Πλυντήρια-τούνελ με πακέτα (lib/packs) → κουμπί «Πακέτα» στην κάρτα.
   const [packLocIds, setPackLocIds] = useState<Set<string>>(new Set())
   const [packSvcIds, setPackSvcIds] = useState<Set<string>>(new Set())
+  // Πλυντήρια ΜΕ ραντεβού που έχουν πακέτα → «Πακέτα από Χ€/πλύσιμο» (μία γραμμή στην κάρτα).
+  const [packFrom, setPackFrom] = useState<Record<string, number>>({})
   // Τούνελ: «Πλύσιμο τώρα» (πακέτα, χωρίς ραντεβού) ή «Με ραντεβού» (βιολογικός κ.ά.).
   const [tunnelTab, setTunnelTab] = useState<'now' | 'appt'>('now')
   useEffect(() => {
-    fetch('/api/packs?tunnels=1').then(r => r.json()).then(d => { setPackLocIds(new Set(d.ids || [])); setPackSvcIds(new Set(d.svc || [])) }).catch(() => {})
+    fetch('/api/packs?tunnels=1').then(r => r.json()).then(d => { setPackLocIds(new Set(d.ids || [])); setPackSvcIds(new Set(d.svc || [])); setPackFrom(d.from || {}) }).catch(() => {})
   }, [])
   // Επισκέπτης χωρίς λογαριασμό (π.χ. από διαφήμιση lp=map) → banner προσφοράς.
   const [isGuest, setIsGuest] = useState(false)
@@ -1733,6 +1735,19 @@ function MapPageContent() {
                   </button>
                 )}
               </div>
+
+              {/* Πακέτα (πλυντήρια με ραντεβού) — ΜΙΑ γραμμή, όχι λίστα. Tap → σελίδα πακέτων (ΙΧ/SUV). */}
+              {packFrom[selectedLocation.id] != null && vehicleType !== 'Μοτοσικλέτα' && (
+                <button onClick={() => router.push(`/packs?l=${selectedLocation.id}&v=${vehicleType === 'SUV' ? 'suv' : 'car'}`)}
+                  className="w-full flex items-center gap-2.5 mb-3 px-3 py-2.5 rounded-[14px] text-left active:scale-[0.99] transition-transform"
+                  style={{ background: '#E7F6EF' }}>
+                  <span className="text-[15px]" aria-hidden>🎟</span>
+                  <span className="flex-1 min-w-0 text-[13px] font-semibold truncate" style={{ color: '#0F7A5C' }}>
+                    {locale === 'en' ? 'Wash packs from' : 'Πακέτα από'} {packFrom[selectedLocation.id].toFixed(2).replace('.', ',')}€ {locale === 'en' ? 'per wash' : '/ πλύσιμο'}
+                  </span>
+                  <ChevronRight size={16} style={{ color: '#0F7A5C' }} />
+                </button>
+              )}
 
               {/* Μη διαθέσιμο τώρα → καθαρό μήνυμα + πρώτη ελεύθερη μέρα/ώρα */}
               {!selectedLocation.hasAvailability && (

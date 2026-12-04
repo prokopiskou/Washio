@@ -380,10 +380,10 @@ function ConfirmedContent() {
               style={{ borderTop: '1.5px dashed rgba(255,255,255,0.18)' }}
             >
               <p className="text-[11px] font-medium tracking-[1.4px] uppercase text-white/55">
-                {isCash ? t.cashTotal : t.total}
+                {params.get('method') === 'pack' ? 'Πληρωμή' : isCash ? t.cashTotal : t.total}
               </p>
               <p className="text-[24px] font-bold tracking-tight text-white">
-                {totalFormatted}
+                {params.get('method') === 'pack' ? '🎟 Από πακέτο' : totalFormatted}
               </p>
             </div>
           </div>

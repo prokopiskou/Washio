@@ -5,6 +5,7 @@ import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { athensToday } from '@/lib/time'
 import { checkinCode } from '@/lib/checkin'
+import { DOW_LABEL } from '@/lib/pack-booking'
 
 export type PackRow = {
   id: string; location_id: string; service_id: string; name: string
@@ -36,6 +37,9 @@ export async function fulfillPackIntent(admin: SupabaseClient, intent: Stripe.Pa
     name: p.name, washes_total: p.washes, washes_left: p.washes, price,
     platform_fee: +(price * rate / 100).toFixed(2), expires_at: expires,
     payment_intent_id: intent.id, status: 'active',
+    // Πλυντήρια με ραντεβού: κατηγορία οχήματος (ΙΧ/SUV) + επιτρεπτές ημέρες (π.χ. Δευτ–Πέμ).
+    vehicle_class: (p as PackRow & { vehicle_class?: string }).vehicle_class || 'any',
+    allowed_dows: (p as PackRow & { allowed_dows?: number[] | null }).allowed_dows ?? null,
   }).select('id').single()
   if (error) {
     if ((error as { code?: string }).code === '23505') {
@@ -44,7 +48,38 @@ export async function fulfillPackIntent(admin: SupabaseClient, intent: Stripe.Pa
     }
     return { ok: false, error: error.message }
   }
+  // Email επιβεβαίωσης αγοράς (μόνο στη ΝΕΑ αγορά — idempotent από το unique insert). Best-effort.
+  try { await sendPackEmail(admin, { userEmail: m.userEmail || null, pack: p, price, expires, locationId: p.location_id }) } catch { /* ignore */ }
   return { ok: true, purchaseId: ins.id as string }
+}
+
+async function sendPackEmail(admin: SupabaseClient, a: { userEmail: string | null; pack: PackRow & { vehicle_class?: string; allowed_dows?: number[] | null }; price: number; expires: string; locationId: string }) {
+  if (!a.userEmail || !process.env.RESEND_API_KEY) return
+  const { data: loc } = await admin.from('locations').select('name, is_tunnel').eq('id', a.locationId).maybeSingle()
+  const suv = a.pack.vehicle_class === 'suv'
+  const days = a.pack.allowed_dows && a.pack.allowed_dows.length ? DOW_LABEL(a.pack.allowed_dows) : ''
+  const until = new Intl.DateTimeFormat('el-GR', { timeZone: 'Europe/Athens', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(a.expires))
+  const how = loc?.is_tunnel
+    ? 'Έλα όποτε θες: «Τα πακέτα μου» → «Χρησιμοποίησε» → δείξε το QR στην είσοδο.'
+    : 'Κλείσε ώρα από την εφαρμογή όπως πάντα και στην πληρωμή διάλεξε «Από το πακέτο». Στο πλυντήριο δεν πληρώνεις τίποτα.'
+  const rows = [
+    ['Πλυντήριο', loc?.name || ''], ['Πακέτο', a.pack.name], ['Πλυσίματα', String(a.pack.washes)],
+    ['Όχημα', suv ? 'SUV (καλύπτει και ΙΧ)' : a.pack.vehicle_class === 'car' ? 'ΙΧ' : 'Όλα'],
+    ...(days ? [['Ημέρες', days]] : []), ['Ισχύει έως', until], ['Πληρώθηκε', `${a.price.toFixed(2).replace('.', ',')}€`],
+  ].map(([k, v]) => `<tr><td style="color:#999;padding:6px 0;border-bottom:1px solid #EFEFEF">${k}</td><td style="color:#10182A;font-weight:600;text-align:right;padding:6px 0;border-bottom:1px solid #EFEFEF">${v}</td></tr>`).join('')
+  const { Resend } = await import('resend')
+  await new Resend(process.env.RESEND_API_KEY).emails.send({
+    from: 'Washio <noreply@washio.gr>', to: a.userEmail,
+    subject: `✓ Το πακέτο σου είναι ενεργό — ${a.pack.name}`,
+    html: `<div style="font-family:-apple-system,sans-serif;max-width:480px;margin:0 auto">
+      <div style="background:#10182A;padding:28px;text-align:center;border-radius:16px 16px 0 0"><h1 style="color:#fff;font-size:22px;margin:0">washio</h1></div>
+      <div style="padding:28px;border:1px solid #F0F0F0;border-top:none;border-radius:0 0 16px 16px">
+        <h2 style="font-size:18px;color:#10182A;margin:0 0 16px">Το πακέτο σου είναι ενεργό${suv ? ' (SUV)' : ''}</h2>
+        <table style="width:100%;font-size:13px;border-collapse:collapse;margin-bottom:18px">${rows}</table>
+        <p style="font-size:13px;color:#333;line-height:1.6;margin:0 0 18px">${how}</p>
+        <a href="https://washio.gr/profile/packs" style="display:block;background:#10182A;color:#fff;text-align:center;padding:14px;border-radius:12px;text-decoration:none;font-size:14px">Τα πακέτα μου →</a>
+      </div></div>`,
+  })
 }
 
 type Redeemed = { ok: true; bookingId: string; ref: string; checkin: string; left: number; reused: boolean } | { ok: false; error: string; status: number }
@@ -55,6 +90,9 @@ export async function redeemPackWash(admin: SupabaseClient, userId: string, purc
   if (!pu) return { ok: false, error: 'Το πακέτο δεν βρέθηκε', status: 404 }
   if (pu.status !== 'active') return { ok: false, error: 'Το πακέτο δεν είναι ενεργό', status: 409 }
   if (Date.parse(pu.expires_at) < Date.now()) return { ok: false, error: 'Το πακέτο έληξε', status: 409 }
+  // «Χρησιμοποίησε τώρα» μόνο σε τούνελ. Πλυντήρια με ραντεβού → κράτηση «Από πακέτο» (api/bookings/create-pack).
+  const { data: tl } = await admin.from('locations').select('is_tunnel').eq('id', pu.location_id).maybeSingle()
+  if (tl && tl.is_tunnel === false) return { ok: false, error: 'Σε αυτό το πλυντήριο κλείνεις ραντεβού από την εφαρμογή.', status: 409 }
 
   const today = athensToday()
   // Ήδη πάτησε «Χρησιμοποίησε» σήμερα και δεν σκαναρίστηκε ακόμα → ίδιο QR, χωρίς νέα χρέωση πλυσίματος.

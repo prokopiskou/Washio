@@ -22,14 +22,14 @@ export async function GET(req: NextRequest) {
   }
 
   const { data } = await admin.from('pack_purchases')
-    .select('id, name, washes_total, washes_left, price, expires_at, status, created_at, location_id, payment_intent_id, locations(name, address)')
+    .select('id, name, washes_total, washes_left, price, expires_at, status, created_at, location_id, payment_intent_id, locations(name, address, is_tunnel, slug)')
     .eq('user_id', user.id).order('created_at', { ascending: false })
   const packs = (data || []).map((p: Record<string, unknown>) => {
-    const loc = (p.locations || {}) as { name?: string; address?: string }
+    const loc = (p.locations || {}) as { name?: string; address?: string; is_tunnel?: boolean; slug?: string }
     return {
       id: p.id, name: p.name, total: p.washes_total, left: p.washes_left, price: p.price,
       expiresAt: p.expires_at, status: p.status, location: loc.name || '', address: loc.address || '',
-      locationId: p.location_id, fresh: p.payment_intent_id === piId,
+      locationId: p.location_id, fresh: p.payment_intent_id === piId, tunnel: loc.is_tunnel !== false, slug: loc.slug || '',
       usable: p.status === 'active' && Number(p.washes_left) > 0 && Date.parse(String(p.expires_at)) > Date.now(),
     }
   })

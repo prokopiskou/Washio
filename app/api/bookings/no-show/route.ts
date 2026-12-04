@@ -6,6 +6,7 @@ import { isAdminEmail } from '@/lib/admins'
 import { athensEpoch } from '@/lib/time'
 import { NO_SHOW_FROM_MIN, noShowDeadline } from '@/lib/no-show'
 import { revokeReferrerReward } from '@/lib/referral-server'
+import { consumePackWash } from '@/lib/packs'
 
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -82,6 +83,8 @@ export async function POST(req: NextRequest) {
 
     // No-show δεν μετράει ως «έκλεισε ο φίλος» → αφαίρεση επιβράβευσης referrer.
     await revokeReferrerReward(admin, bookingId)
+    // Ραντεβού από πακέτο που δεν ήρθε → χάνεται 1 πλύσιμο (όροι πακέτου).
+    try { await consumePackWash(admin, bookingId) } catch { /* best-effort */ }
 
     return NextResponse.json({ ok: true, status: 'no_show' })
   } catch (error: unknown) {

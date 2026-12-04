@@ -13,13 +13,13 @@ import { funnel } from '@/lib/funnel'
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
 
-type Pack = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; service: string }
+type Pack = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; service: string; vehicleClass?: string; days?: string }
 
 const eur = (n: number) => `${Number(n).toFixed(Number.isInteger(n) ? 0 : 2).replace('.', ',')}€`
 
 // Ίδια φόρμα με το checkout κράτησης: κάρτα (αριθμός · λήξη · CVC) + Apple/Google Pay + αποθηκευμένες,
 // χωρίς Link/όνομα/email/χώρα.
-function PayForm({ clientSecret, email, single, onPaying }: { clientSecret: string; email: string; single: boolean; onPaying?: () => void }) {
+function PayForm({ clientSecret, email, single, back, onPaying }: { clientSecret: string; email: string; single: boolean; back?: string; onPaying?: () => void }) {
   const stripe = useStripe()
   const elements = useElements()
   const [busy, setBusy] = useState(false)
@@ -34,7 +34,8 @@ function PayForm({ clientSecret, email, single, onPaying }: { clientSecret: stri
       elements, clientSecret,
       confirmParams: {
         // Μεμονωμένο: μετά την πληρωμή βγαίνει ΚΑΤΕΥΘΕΙΑΝ το QR (auto=1).
-        return_url: `${window.location.origin}/profile/packs${single ? '?auto=1' : ''}`,
+        // Από το checkout ραντεβού (?back=/booking…) → επιστροφή εκεί, το ραντεβού κλείνει «Από πακέτο».
+        return_url: back ? `${window.location.origin}${back}${back.includes('?') ? '&' : '?'}packBought=1` : `${window.location.origin}/profile/packs${single ? '?auto=1' : ''}`,
         payment_method_data: { billing_details: { name: email || 'Washio', email: email || undefined, address: { country: 'GR' } } },
       },
     })
@@ -62,7 +63,11 @@ function PacksInner() {
   const sp = useSearchParams()
   const router = useRouter()
   const lid = sp.get('l') || ''
-  const [loc, setLoc] = useState<{ name?: string; address?: string } | null>(null)
+  // Επιστροφή στο checkout ραντεβού μετά την αγορά — ΜΟΝΟ εσωτερικό /booking path.
+  const backRaw = sp.get('back') || ''
+  const back = backRaw.startsWith('/booking') && !backRaw.startsWith('//') ? backRaw : ''
+  const [vclass, setVclass] = useState<'car' | 'suv'>(sp.get('v') === 'suv' ? 'suv' : 'car')
+  const [loc, setLoc] = useState<{ name?: string; address?: string; is_tunnel?: boolean } | null>(null)
   const [packs, setPacks] = useState<Pack[] | null>(null)
   const [sel, setSel] = useState<Pack | null>(null)
   const [secret, setSecret] = useState('')
@@ -128,10 +133,12 @@ function PacksInner() {
         className="-ml-2 mb-3 w-11 h-11 rounded-full flex items-center justify-center active:bg-gray-100">
         <ChevronLeft size={26} className="text-[#10182A]" />
       </button>
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-gray-400">Τούνελ · χωρίς ραντεβού</p>
+      <p className="text-[12px] font-semibold uppercase tracking-wide text-gray-400">{loc && !loc.is_tunnel ? 'Πακέτα πλυσιμάτων' : 'Τούνελ · χωρίς ραντεβού'}</p>
       <h1 className="mt-1 text-[24px] font-semibold text-[#10182A]">{loc?.name || 'Πακέτα πλυσιμάτων'}</h1>
       {loc?.address && <p className="mt-1 text-[14px] text-gray-500">{loc.address}</p>}
-      <p className="mt-4 text-[15px] text-[#10182A]">Πλήρωσε μία φορά. Έλα όποτε θες. Δείξε το QR στην είσοδο.</p>
+      <p className="mt-4 text-[15px] text-[#10182A]">{loc && !loc.is_tunnel
+        ? 'Πλήρωσε μία φορά. Κλείνεις ώρα από την εφαρμογή και στο πλυντήριο δεν πληρώνεις τίποτα.'
+        : 'Πλήρωσε μία φορά. Έλα όποτε θες. Δείξε το QR στην είσοδο.'}</p>
 
       {err && <p className="mt-4 text-[14px] text-red-600">{err}</p>}
 
@@ -149,7 +156,7 @@ function PacksInner() {
             </div>
             <div className="flex items-center justify-between py-1.5">
               <span className="text-[13px] text-gray-500">Πότε</span>
-              <span className="text-[14px] font-semibold text-[#10182A] text-right">Όποτε έρθεις · χωρίς ραντεβού</span>
+              <span className="text-[14px] font-semibold text-[#10182A] text-right">{loc && !loc.is_tunnel ? `Με ραντεβού${sel.days ? ` · ${sel.days}` : ''} · ${Math.round(sel.validDays / 30)} μήνες` : 'Όποτε έρθεις · χωρίς ραντεβού'}</span>
             </div>
             <div className="mt-1.5 flex items-center justify-between border-t border-gray-100 pt-3">
               <span className="text-[14px] font-semibold text-[#10182A]">Σύνολο</span>
@@ -184,7 +191,7 @@ function PacksInner() {
                 ...(csSecret ? { customerSessionClientSecret: csSecret } : {}),
                 appearance: { theme: 'stripe', variables: { colorPrimary: '#078EAD', colorText: '#10182A', borderRadius: '12px', fontSizeBase: '16px' } },
               }}>
-                <PayForm clientSecret={secret} email={email} single={sel.washes === 1} />
+                <PayForm clientSecret={secret} email={email} single={sel.washes === 1} back={back} />
               </Elements>
             ) : (
               <div className="h-[150px] rounded-2xl bg-gray-50 animate-pulse" />
@@ -195,7 +202,18 @@ function PacksInner() {
         <div className="mt-6 space-y-3">
           {packs === null && <p className="text-[14px] text-gray-400">Φόρτωση…</p>}
           {packs?.length === 0 && <p className="text-[14px] text-gray-500">Δεν υπάρχουν πακέτα εδώ ακόμα.</p>}
-          {packs?.map(p => (
+          {/* ΙΧ / SUV — μόνο αν το πλυντήριο έχει και τα δύο. Το SUV πακέτο καλύπτει και ΙΧ. */}
+          {packs && packs.some(p => p.vehicleClass === 'suv') && packs.some(p => p.vehicleClass === 'car') && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-[14px] bg-gray-100">
+              {(['car', 'suv'] as const).map(v => (
+                <button key={v} onClick={() => setVclass(v)}
+                  className={`rounded-[11px] py-2 text-[14px] font-semibold ${vclass === v ? 'bg-white text-[#10182A] shadow-[0_2px_8px_rgba(16,24,42,0.10)]' : 'text-gray-500'}`}>
+                  {v === 'car' ? 'ΙΧ' : 'SUV'}
+                </button>
+              ))}
+            </div>
+          )}
+          {packs?.filter(p => !p.vehicleClass || p.vehicleClass === 'any' || p.vehicleClass === vclass).map(p => (
             <button key={p.id} onClick={() => buy(p)} disabled={!!sel}
               className="w-full rounded-2xl border border-gray-200 p-4 text-left active:scale-[0.99] disabled:opacity-60">
               <div className="flex items-baseline justify-between">
@@ -205,7 +223,7 @@ function PacksInner() {
               <p className="mt-1 text-[13px] text-gray-500">
                 {p.washes === 1
                   ? `1 πλύσιμο · όποτε θες · ισχύει ${Math.max(1, Math.round(p.validDays / 30))} ${Math.round(p.validDays / 30) > 1 ? 'μήνες' : 'μήνα'}`
-                  : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''} · ισχύει {Math.round(p.validDays / 30)} μήνες</>}
+                  : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''}{p.days ? ` · ${p.days}` : ''} · ισχύει {Math.round(p.validDays / 30)} μήνες</>}
               </p>
               {p.save > 0 && <p className="mt-2 inline-block rounded-full px-2.5 py-1 text-[12px] font-semibold" style={{ background: '#E7F6EF', color: '#0F7A5C' }}>Κερδίζεις {eur(p.save)}</p>}
             </button>
