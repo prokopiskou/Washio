@@ -1,4 +1,4 @@
-// Δημιουργία κράτησης από επιτυχημένο PaymentIntent (κάρτα).
+// Δημιουργία κράτησης από επιτυχημένη πληρωμή κάρτας (Stripe PaymentIntent ή Viva order).
 // Καλείται από: webhook Stripe ΚΑΙ σελίδα επιβεβαίωσης (αυτο-ίαση αν χαθεί το webhook).
 // Idempotent: αν υπάρχει ήδη κράτηση για το intent → τίποτα.
 import { isReviewerEmail } from '@/lib/internal'
@@ -82,7 +82,40 @@ function confirmationEmailHtml(data: {
   `
 }
 
-export async function fulfillPaymentIntent(intent: Stripe.PaymentIntent): Promise<{ status: number; body: Record<string, unknown> }> {
+export type FulfillResult = { status: number; body: Record<string, unknown> }
+
+// Stripe → γενική πληρωμή.
+export async function fulfillPaymentIntent(intent: Stripe.PaymentIntent): Promise<FulfillResult> {
+  return fulfillBooking({
+    id: intent.id,
+    metadata: intent.metadata || {},
+    refund: async () => { await stripe.refunds.create({ payment_intent: intent.id, reason: 'requested_by_customer' }) },
+    cardFp: async () => {
+      if (typeof intent.payment_method !== 'string') return null
+      const pm = await stripe.paymentMethods.retrieve(intent.payment_method)
+      return pm.card?.fingerprint || null
+    },
+    afterInsert: async () => {
+      // Αποθήκευση κάρτας ΜΟΝΟ με συγκατάθεση (/api/payments/save-card → metadata.saveCard=1):
+      // allow_redisplay=always ώστε να εμφανίζεται την επόμενη φορά.
+      if (intent.metadata?.saveCard === '1' && intent.customer && typeof intent.payment_method === 'string') {
+        try { await stripe.paymentMethods.update(intent.payment_method, { allow_redisplay: 'always' }) } catch { /* μη-κρίσιμο */ }
+      }
+    },
+  })
+}
+
+// Γενική πληρωμή (Stripe ή Viva). id = ό,τι γράφεται στο bookings.stripe_payment_intent_id
+// (Stripe: pi_… · Viva: viva_<orderCode>). Idempotent μέσω του unique index σε αυτή τη στήλη.
+export type PaidPayment = {
+  id: string
+  metadata: Record<string, string>
+  refund: () => Promise<void>              // πλήρης επιστροφή (γεμάτο slot)
+  cardFp: () => Promise<string | null>     // αποτύπωμα κάρτας (έλεγχος κουπονιών)
+  afterInsert?: () => Promise<void>
+}
+
+export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult> {
     const m = intent.metadata
 
     // Ο λογαριασμός Stripe είναι ΚΟΙΝΟΣ με το WithinSuccess: πληρωμές που ΔΕΝ είναι κράτηση
@@ -173,7 +206,7 @@ export async function fulfillPaymentIntent(intent: Stripe.PaymentIntent): Promis
         // Ο πελάτης πλήρωσε για ώρα που δεν χωράει πια → πλήρες refund.
         let refunded = false
         try {
-          await stripe.refunds.create({ payment_intent: intent.id, reason: 'requested_by_customer' })
+          await intent.refund()
           refunded = true
         } catch (e) {
           console.error('Auto-refund failed:', e instanceof Error ? e.message : e)
@@ -193,24 +226,12 @@ export async function fulfillPaymentIntent(intent: Stripe.PaymentIntent): Promis
       return { status: 500, body: { error: inserted.message } }
     }
 
-    // Αποθήκευση κάρτας ΜΟΝΟ με συγκατάθεση (checkbox «Αποθήκευση κάρτας» → /api/payments/save-card
-    // έβαλε setup_future_usage=off_session + metadata.saveCard=1). Το Stripe κάνει ήδη attach στον
-    // customer· εδώ τη σημαδεύουμε allow_redisplay=always ώστε να εμφανίζεται την επόμενη φορά.
-    // Χωρίς συγκατάθεση → καμία αποθήκευση.
-    if (m.saveCard === '1' && intent.customer && typeof intent.payment_method === 'string') {
-      try {
-        await stripe.paymentMethods.update(intent.payment_method, { allow_redisplay: 'always' })
-      } catch { /* μη-κρίσιμο */ }
-    }
+    if (intent.afterInsert) await intent.afterInsert()
 
     // Συσκευή / IP / αποτύπωμα κάρτας στην κράτηση — για τον έλεγχο «ένα −3€ ανά άνθρωπο»
     // και το εβδομαδιαίο report ύποπτων κουπονιών. Best-effort (στήλες: supabase/coupon_guard.sql).
     try {
-      let cardFp: string | null = null
-      if (typeof intent.payment_method === 'string') {
-        const pm = await stripe.paymentMethods.retrieve(intent.payment_method)
-        cardFp = pm.card?.fingerprint || null
-      }
+      const cardFp = await intent.cardFp().catch(() => null)
       await supabase.from('bookings').update({
         device_id: (m.deviceId || '').slice(0, 64) || null,
         client_ip: m.clientIp || null,

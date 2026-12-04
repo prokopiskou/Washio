@@ -12,6 +12,8 @@ import { Resend } from 'resend'
 import { refundCredit } from '@/lib/referral'
 import { revokeReferrerReward } from '@/lib/referral-server'
 import { restorePackWash } from '@/lib/packs'
+import { isVivaRef, orderCodeOf, refund as vivaRefund } from '@/lib/viva'
+import { getVivaOrder } from '@/lib/viva-fulfill'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
 const supabase = createClient(
@@ -190,12 +192,21 @@ export async function POST(req: NextRequest) {
     // Stripe refund (μόνο για κάρτα). Αν αποτύχει, ΕΠΑΝΑΦΕΡΟΥΜΕ την κράτηση.
     if (isCardPaid && finalRefundAmount > 0) {
       try {
-        await stripe.refunds.create({
-          payment_intent: booking.stripe_payment_intent_id as string,
-          amount: Math.round(finalRefundAmount * 100), // σε λεπτά
-          reason: 'requested_by_customer',
-        })
-        console.log(`Stripe refund: €${finalRefundAmount} for ${booking.booking_ref}`)
+        const payId = booking.stripe_payment_intent_id as string
+        if (isVivaRef(payId)) {
+          // Viva: επιστροφή στη συναλλαγή της παραγγελίας (viva_orders.transaction_id).
+          const order = await getVivaOrder(orderCodeOf(payId))
+          if (!order?.transaction_id) throw new Error('Viva: δεν βρέθηκε συναλλαγή για ' + payId)
+          await vivaRefund(order.transaction_id, Math.round(finalRefundAmount * 100))
+          console.log(`Viva refund: €${finalRefundAmount} for ${booking.booking_ref}`)
+        } else {
+          await stripe.refunds.create({
+            payment_intent: payId,
+            amount: Math.round(finalRefundAmount * 100), // σε λεπτά
+            reason: 'requested_by_customer',
+          })
+          console.log(`Stripe refund: €${finalRefundAmount} for ${booking.booking_ref}`)
+        }
       } catch (stripeErr: unknown) {
         const isAlreadyRefundedStripe =
           stripeErr instanceof Stripe.errors.StripeError &&

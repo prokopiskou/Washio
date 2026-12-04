@@ -59,8 +59,18 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const user = await adminUser()
   if (!user) return NextResponse.json({ error: 'Μόνο για admin' }, { status: 403 })
-  const b = await req.json().catch(() => ({})) as { defaultPay?: string; cardFee?: boolean }
-  const value = { default_pay: b.defaultPay === 'venue' ? 'venue' : 'card', card_fee: b.cardFee === true, since: new Date().toISOString() }
+  const b = await req.json().catch(() => ({})) as { defaultPay?: string; cardFee?: boolean; provider?: string }
+  const cur = await getCheckoutConfig(db)
+  // Μόνο αλλαγή παρόχου (Stripe/Viva) → ΔΕΝ ξεκινά νέα περίοδος σύγκρισης.
+  if (b.provider && b.defaultPay === undefined && b.cardFee === undefined) {
+    const provider = b.provider === 'viva' ? 'viva' : b.provider === 'viva_test' ? 'viva_test' : 'stripe'
+    const value = { default_pay: cur.defaultPay, card_fee: cur.cardFee, since: cur.since, provider }
+    const { error } = await db.from('app_settings').upsert({ key: 'checkout', value, updated_at: new Date().toISOString(), updated_by: user.email })
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await logChange(db, { title: `Πληρωμή κάρτας: ${provider === 'viva' ? 'Viva για όλους' : provider === 'viva_test' ? 'Viva μόνο για admin (δοκιμή)' : 'Stripe'}`, area: 'checkout', source: 'admin', by: user.email })
+    return NextResponse.json({ ok: true })
+  }
+  const value = { default_pay: b.defaultPay === 'venue' ? 'venue' : 'card', card_fee: b.cardFee === true, since: new Date().toISOString(), provider: cur.provider }
   const { error } = await db.from('app_settings').upsert({ key: 'checkout', value, updated_at: new Date().toISOString(), updated_by: user.email })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await logChange(db, { title: `Checkout: προεπιλογή ${value.default_pay === 'card' ? 'κάρτα' : 'στο πλυντήριο'}, τέλος κάρτας ${value.card_fee ? 'ναι' : 'όχι'}`, area: 'checkout', source: 'admin', by: user.email })

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import Stripe from 'stripe'
 import { fulfillPaymentIntent } from '@/lib/fulfill-intent'
+import { fulfillVivaOrder } from '@/lib/viva-fulfill'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
 
@@ -23,7 +24,8 @@ const admin = createClient(
 
 export async function GET(req: NextRequest) {
   const pi = req.nextUrl.searchParams.get('pi') || ''
-  if (!/^pi_[A-Za-z0-9]+$/.test(pi)) {
+  const isViva = /^viva_\d{10,20}$/.test(pi)
+  if (!isViva && !/^pi_[A-Za-z0-9]+$/.test(pi)) {
     return NextResponse.json({ error: 'bad intent' }, { status: 400 })
   }
   const find = () => admin
@@ -35,7 +37,10 @@ export async function GET(req: NextRequest) {
 
   // ΑΥΤΟ-ΙΑΣΗ: η πληρωμή πέρασε αλλά το webhook δεν έφτασε (π.χ. απενεργοποιημένο endpoint)
   // → δημιούργησε την κράτηση εδώ (ίδια λογική, idempotent). Μόνο για succeeded intents.
-  if (!data?.booking_ref) {
+  if (!data?.booking_ref && isViva) {
+    // Viva: επαλήθευση στη Viva (αν έχει έρθει ήδη το transaction id) → κράτηση.
+    try { await fulfillVivaOrder(pi.slice(5)); ({ data } = await find()) } catch { /* pending */ }
+  } else if (!data?.booking_ref) {
     try {
       const intent = await stripe.paymentIntents.retrieve(pi)
       if (intent.status === 'succeeded' && Date.now() / 1000 - intent.created < 7 * 86400) {

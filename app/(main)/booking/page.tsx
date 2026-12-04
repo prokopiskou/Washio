@@ -55,7 +55,7 @@ const T = {
     payment: 'Πληρωμή', paymentNotLoaded: 'Το σύστημα πληρωμών δεν φόρτωσε',
     paymentNotLoadedHint: 'Έλεγξε τη σύνδεσή σου και απενεργοποίησε τυχόν ad-blocker, VPN ή «Private DNS». Αν συνεχίζει, δοκίμασε σε κανονικό Chrome.',
     tryAgain: 'Δοκίμασε ξανά', processing: 'Επεξεργασία...', pay: 'Πληρωμή',
-    securePayment: 'Ασφαλής πληρωμή μέσω Stripe',
+    securePayment: 'Ασφαλής πληρωμή μέσω Stripe', securePaymentViva: 'Ασφαλής πληρωμή μέσω viva.com',
     couldNotStartPayment: 'Δεν ήταν δυνατή η έναρξη πληρωμής. Δοκίμασε ξανά.',
     couldNotBook: 'Δεν ήταν δυνατή η κράτηση. Δοκίμασε ξανά.',
     somethingWrong: 'Κάτι πήγε στραβά. Δοκίμασε ξανά.',
@@ -102,7 +102,7 @@ const T = {
     payment: 'Payment', paymentNotLoaded: 'The payment system did not load',
     paymentNotLoadedHint: 'Check your connection and disable any ad-blocker, VPN or "Private DNS". If it persists, try in regular Chrome.',
     tryAgain: 'Try again', processing: 'Processing...', pay: 'Pay',
-    securePayment: 'Secure payment via Stripe',
+    securePayment: 'Secure payment via Stripe', securePaymentViva: 'Secure payment via viva.com',
     couldNotStartPayment: 'Could not start the payment. Please try again.',
     couldNotBook: 'Could not complete the booking. Please try again.',
     somethingWrong: 'Something went wrong. Please try again.',
@@ -483,15 +483,19 @@ function BookingPageContent() {
   const [payMethod, setPayMethodRaw] = useState<'venue' | 'card'>('card')
   const [serviceFee, setServiceFee] = useState(0)
   const [payDefault, setPayDefault] = useState<'venue' | 'card'>('card')
+  // Πάροχος κάρτας (admin → Checkout → Πάροχος): 'stripe' (φόρμα μέσα στη σελίδα) ή 'viva' (Smart Checkout).
+  const [cardProvider, setCardProvider] = useState<'stripe' | 'viva'>('stripe')
+  const [vivaLoading, setVivaLoading] = useState(false)
   const payTouchedRef = useRef(false)
   const setPayMethod = (m: 'venue' | 'card') => { payTouchedRef.current = true; setPayMethodRaw(m) }
   useEffect(() => {
     let alive = true
-    fetch('/api/checkout-config').then(r => r.json()).then(j => {
+    fetch('/api/checkout-config', { cache: 'no-store' }).then(r => r.json()).then(j => {
       if (!alive) return
       setServiceFee(Number(j?.fee) || 0)
       const d = j?.defaultPay === 'venue' ? 'venue' : 'card'
       setPayDefault(d)
+      setCardProvider(j?.provider === 'viva' ? 'viva' : 'stripe')
       if (!payTouchedRef.current) setPayMethodRaw(d)
     }).catch(() => {})
     return () => { alive = false }
@@ -628,11 +632,11 @@ function BookingPageContent() {
     // ΜΟΝΟ όταν έχει επιλέξει «Κάρτα»: πριν, κάθε συνδεδεμένος που άνοιγε τη σελίδα (και όσοι
     // πλήρωναν στο πλυντήριο) άνοιγε PaymentIntent → ψεύτικες «προσπάθειες πληρωμής» στο Stripe,
     // φουσκωμένα checkout_attempts και emails «δεν ολοκλήρωσες» σε όσους απλώς κοίταζαν.
-    if (!service || sessionLoading || showPayment || isGuest || payMethod !== 'card') return
+    if (!service || sessionLoading || showPayment || isGuest || payMethod !== 'card' || cardProvider === 'viva') return
     const t = setTimeout(() => { fetchIntent(service, plate, selectedAddons) }, 800)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [service, selectedAddons, sessionLoading, showPayment, isGuest, payMethod])
+  }, [service, selectedAddons, sessionLoading, showPayment, isGuest, payMethod, cardProvider])
   // ────────────────────────────────────────────────────────────────────
 
   useEffect(() => {
@@ -998,6 +1002,45 @@ function BookingPageContent() {
     }
     await saveContact()
 
+    // ── Viva: παραγγελία στον server → Smart Checkout (κάρτα / Apple Pay) → /pay/viva/ok ──
+    if (cardProvider === 'viva') {
+      setVivaLoading(true)
+      const durMin = Number(service.duration_minutes) || 60
+      // Παράμετροι εμφάνισης για την επιβεβαίωση (ίδιες με το return_url της Stripe, χωρίς ref:
+      // το ref το προσθέτει ο server ΜΟΝΟ αφού επαληθεύσει την πληρωμή).
+      const ret = new URLSearchParams({
+        email, date: formattedDate, time: slotTime, service: service.name, plate,
+        total: String(Math.max(0, total - previewCredit) + serviceFee), d: dateStr, dur: String(durMin), lid: String(locationId || ''),
+      }).toString()
+      try {
+        const res = await fetch('/api/payments/viva/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            serviceId: service.id, locationId, slotId: null, slotDate: dateStr, slotStartTime: slotTime,
+            carPlate: plate, vehicleType, carModel, isTaxi, addonIds: selectedAddons, fromApp, ret,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data.checkoutUrl) {
+          setVivaLoading(false)
+          errorHaptic()
+          alert(data.error || t.couldNotStartPayment)
+          return
+        }
+        trackEvent('InitiateCheckout', { value: total, currency: 'EUR', content_ids: [locationId || serviceId] })
+        funnel('pay_click', { locationId, meta: { method: 'card', provider: 'viva', total, def: payDefault, fee: serviceFee } })
+        // Αν η πληρωμή αποτύχει, η σελίδα /pay/viva/fail γυρίζει εδώ.
+        try { sessionStorage.setItem('ws_viva_back', window.location.href) } catch { /* ignore */ }
+        window.location.href = data.checkoutUrl
+      } catch {
+        setVivaLoading(false)
+        errorHaptic()
+        alert(t.couldNotStartPayment)
+      }
+      return
+    }
+
     // Χρησιμοποίησε το ΗΔΗ προετοιμασμένο intent (prefetch) — αλλιώς φτιάξ' το τώρα.
     let data = await fetchIntent(service, plate, selectedAddons)
     if (data.error) {
@@ -1026,6 +1069,8 @@ function BookingPageContent() {
   const pickPayMethod = (m: 'venue' | 'card') => {
     setPayMethod(m)
     if (m === 'venue') { if (showPayment) { setShowPayment(false); setClientSecret('') } return }
+    // Viva = μετάβαση σε άλλη σελίδα → ΜΟΝΟ με το κουμπί, όχι με την επιλογή «Κάρτα».
+    if (cardProvider === 'viva') return
     if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) void handleProceedToPayment()
   }
 
@@ -1595,10 +1640,10 @@ function BookingPageContent() {
               // Η κάρτα μένει ως δεύτερη επιλογή (link κάτω από το κουμπί).
               <button
                 onClick={payMethod === 'venue' ? handleCashBooking : handleProceedToPayment}
-                disabled={cashLoading}
+                disabled={cashLoading || vivaLoading}
                 className="w-full h-14 rounded-2xl text-white text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.99] transition-transform" style={{ background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)', boxShadow: '0 10px 24px rgba(25,168,199,0.35)' }}
               >
-                {cashLoading ? t.confirming : (
+                {cashLoading || vivaLoading ? t.confirming : (
                   <>
                     <span>{payMethod === 'venue' ? t.bookPayThere : t.continueCard}</span>
                     <span className="w-px h-4 bg-white/25" />
@@ -1615,7 +1660,7 @@ function BookingPageContent() {
               ) : (
                 <>
                   <Lock size={12} className="text-gray-400" strokeWidth={1.6} />
-                  <p className="text-[11px] font-medium text-gray-400">{t.securePayment}</p>
+                  <p className="text-[11px] font-medium text-gray-400">{cardProvider === 'viva' ? t.securePaymentViva : t.securePayment}</p>
                 </>
               )}
             </div>
