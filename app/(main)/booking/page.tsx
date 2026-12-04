@@ -217,7 +217,7 @@ function MapThumb() {
   )
 }
 
-function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc }: {
+function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh }: {
   dateIso: string; durMin: number; locId: string; cc?: string
   serviceFee: number
   total: number
@@ -229,6 +229,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
   formattedDate: string
   slotTime: string
   clientSecret: string
+  veh?: string
   plate: string
   bookingRef: string
 }) {
@@ -317,7 +318,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
         elements,
         clientSecret,
         confirmParams: {
-          return_url: `${window.location.origin}/booking/confirmed?ref=${encodeURIComponent(bookingRef)}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent(total.toString())}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
+          return_url: `${window.location.origin}/booking/confirmed?ref=${encodeURIComponent(bookingRef)}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent(total.toString())}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${veh === 'SUV' ? '&v=suv' : ''}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
           // Κρύβουμε τα billing πεδία στο Element (fields: 'never') → ΠΡΕΠΕΙ να τα
           // περάσουμε εδώ, αλλιώς το Stripe πετάει σφάλμα. Δεν εμφανίζεται τίποτα
           // επιπλέον στη φόρμα.
@@ -1037,7 +1038,7 @@ function BookingPageContent() {
       // το ref το προσθέτει ο server ΜΟΝΟ αφού επαληθεύσει την πληρωμή).
       const ret = new URLSearchParams({
         email, date: formattedDate, time: slotTime, service: service.name, plate,
-        total: String(Math.max(0, total - previewCredit) + serviceFee), d: dateStr, dur: String(durMin), lid: String(locationId || ''),
+        total: String(Math.max(0, total - previewCredit) + serviceFee), d: dateStr, dur: String(durMin), lid: String(locationId || ''), v: vehicleType === 'SUV' ? 'suv' : 'car',
       }).toString()
       try {
         const res = await fetch('/api/payments/viva/order', {
@@ -1182,7 +1183,7 @@ function BookingPageContent() {
       const q = new URLSearchParams({
         email, date: formattedDate, time: slotTime, service: service.name,
         plate, total: String(data.payable ?? total), ref: data.bookingRef, method: 'cash',
-        d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''),
+        d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''), v: vehicleType === 'SUV' ? 'suv' : 'car',
         ...(data.checkin ? { cc: String(data.checkin) } : {}),
         ...(isRange ? { range: `${rangeMin.toFixed(0)}–${rangeMax.toFixed(0)}` } : {}),
       })
@@ -1703,7 +1704,7 @@ function BookingPageContent() {
               total={cardTotal} baseTotal={total} appliedCredit={appliedCredit} email={email} phone={phone} service={service}
               formattedDate={formattedDate} slotTime={slotTime}
               clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={serviceFee}
-              dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc}
+              dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc} veh={vehicleType}
             />
           </Elements>
 

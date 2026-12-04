@@ -13,6 +13,7 @@ import { track } from '@vercel/analytics'
 import { track as trackEvent } from '@/lib/analytics'
 import { funnel } from '@/lib/funnel'
 import { PushReminderPrompt } from '@/components/PushReminderPrompt'
+import { PackNudge } from '@/components/PackNudge'
 import { WashioLoader } from '@/components/WashioLoader'
 import { useT, useLocale } from '@/lib/i18n'
 import { useCatalogName } from '@/lib/catalog-i18n'
@@ -387,6 +388,11 @@ function ConfirmedContent() {
               </p>
             </div>
           </div>
+
+          {/* Wolt+-style: μετά από κανονική κράτηση → «την επόμενη φορά πιο φθηνά» με πακέτο (όπου υπάρχει). */}
+          {payState === 'ok' && params.get('method') !== 'pack' && params.get('lid') && (
+            <PackNudge locationId={params.get('lid') || ''} vehicle={params.get('v') === 'suv' ? 'suv' : 'car'} />
+          )}
 
           {/* Actions */}
           <div className="flex flex-col gap-2.5 mt-6">
