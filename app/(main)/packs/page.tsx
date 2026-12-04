@@ -10,6 +10,8 @@ import { loadStripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 import { createClient } from '@/lib/supabase/client'
 import { funnel } from '@/lib/funnel'
+import { useCarChoice, vehicleTypeOf } from '@/lib/car-choice'
+import { VehicleSelector } from '@/components/VehiclePicker'
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
 
@@ -66,7 +68,13 @@ function PacksInner() {
   // Επιστροφή στο checkout ραντεβού μετά την αγορά — ΜΟΝΟ εσωτερικό /booking path.
   const backRaw = sp.get('back') || ''
   const back = backRaw.startsWith('/booking') && !backRaw.startsWith('//') ? backRaw : ''
-  const [vclass, setVclass] = useState<'car' | 'suv'>(sp.get('v') === 'suv' ? 'suv' : 'car')
+  // Κατηγορία πακέτου = το αυτοκίνητο που έχει ήδη διαλέξει (χάρτης/checkout). Αλλάζει αν αλλάξει αυτοκίνητο.
+  // Με ΙΧ μπορεί να διαλέξει ΚΑΙ πακέτο SUV (π.χ. έχει και SUV στο σπίτι) — πληρώνει παραπάνω.
+  const [carChoice, setCarChoice] = useCarChoice()
+  const carClass: 'car' | 'suv' = carChoice ? (vehicleTypeOf(carChoice) === 'SUV' ? 'suv' : 'car') : (sp.get('v') === 'suv' ? 'suv' : 'car')
+  const [suvUpgrade, setSuvUpgrade] = useState(false)
+  const vclass: 'car' | 'suv' = carClass === 'suv' || suvUpgrade ? 'suv' : 'car'
+  const carLabel = carChoice && carChoice.kind === 'car' ? carChoice.label : ''
   const [loc, setLoc] = useState<{ name?: string; address?: string; is_tunnel?: boolean } | null>(null)
   const [packs, setPacks] = useState<Pack[] | null>(null)
   const [sel, setSel] = useState<Pack | null>(null)
@@ -202,15 +210,21 @@ function PacksInner() {
         <div className="mt-6 space-y-3">
           {packs === null && <p className="text-[14px] text-gray-400">Φόρτωση…</p>}
           {packs?.length === 0 && <p className="text-[14px] text-gray-500">Δεν υπάρχουν πακέτα εδώ ακόμα.</p>}
-          {/* ΙΧ / SUV — μόνο αν το πλυντήριο έχει και τα δύο. Το SUV πακέτο καλύπτει και ΙΧ. */}
-          {packs && packs.some(p => p.vehicleClass === 'suv') && packs.some(p => p.vehicleClass === 'car') && (
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-[14px] bg-gray-100">
-              {(['car', 'suv'] as const).map(v => (
-                <button key={v} onClick={() => setVclass(v)}
-                  className={`rounded-[11px] py-2 text-[14px] font-semibold ${vclass === v ? 'bg-white text-[#10182A] shadow-[0_2px_8px_rgba(16,24,42,0.10)]' : 'text-gray-500'}`}>
-                  {v === 'car' ? 'ΙΧ' : 'SUV'}
+          {/* Αυτοκίνητο: ήδη επιλεγμένο από τον χάρτη — αλλάζει εδώ με ένα πάτημα. */}
+          {packs && packs.some(p => p.vehicleClass === 'suv' || p.vehicleClass === 'car') && (
+            <div className="rounded-2xl border border-gray-200 px-3.5 py-3">
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5">Το αυτοκίνητό σου</p>
+              <VehicleSelector choice={carChoice} onPick={c => { setCarChoice(c); setSuvUpgrade(false) }} locale="el" />
+              <p className="mt-2 text-[13px] text-gray-600">
+                {vclass === 'suv'
+                  ? <>Πακέτα <b>SUV</b> · ισχύουν για όλα τα SUV <b>και</b> τα ΙΧ αυτοκίνητά σου.</>
+                  : <>Πακέτα <b>ΙΧ</b> · ισχύουν για {carLabel ? <b>{carLabel}</b> : 'το αυτοκίνητό σου'} και όλα τα ΙΧ σου. Δεν ισχύουν για SUV.</>}
+              </p>
+              {carClass === 'car' && packs.some(p => p.vehicleClass === 'suv') && (
+                <button onClick={() => setSuvUpgrade(v => !v)} className="mt-1.5 text-[13px] font-semibold" style={{ color: '#078EAD' }}>
+                  {suvUpgrade ? '← Πίσω στα πακέτα ΙΧ' : 'Έχεις και SUV; Πακέτο SUV (καλύπτει και ΙΧ) →'}
                 </button>
-              ))}
+              )}
             </div>
           )}
           {packs?.filter(p => !p.vehicleClass || p.vehicleClass === 'any' || p.vehicleClass === vclass).map(p => (
