@@ -113,8 +113,21 @@ export async function refund(transactionId: string, amountCents: number): Promis
 
 // Κλειδί επαλήθευσης webhook (Viva κάνει GET στο URL και περιμένει { Key }).
 export async function webhookKey(): Promise<string | null> {
-  const r = await fetch(`${WWW}/api/messages/config/token`, { headers: { Authorization: basicMerchant() } })
-  if (!r.ok) return null
-  const j = await r.json().catch(() => ({})) as { Key?: string }
-  return j.Key || null
+  return (await webhookKeyDiag()).key
+}
+
+// Διάγνωση (χωρίς να δείχνει κλειδιά): ποια env υπάρχουν + τι απάντησε η Viva.
+export async function webhookKeyDiag(): Promise<{ key: string | null; env: string; has: Record<string, boolean>; vivaStatus: number | null }> {
+  const has = {
+    VIVA_MERCHANT_ID: !!process.env.VIVA_MERCHANT_ID, VIVA_API_KEY: !!process.env.VIVA_API_KEY,
+    VIVA_CLIENT_ID: !!process.env.VIVA_CLIENT_ID, VIVA_CLIENT_SECRET: !!process.env.VIVA_CLIENT_SECRET,
+    VIVA_SOURCE_CODE: !!process.env.VIVA_SOURCE_CODE,
+  }
+  const env = LIVE ? 'live' : 'demo'
+  if (!has.VIVA_MERCHANT_ID || !has.VIVA_API_KEY) return { key: null, env, has, vivaStatus: null }
+  try {
+    const r = await fetch(`${WWW}/api/messages/config/token`, { headers: { Authorization: basicMerchant() }, cache: 'no-store' })
+    const j = await r.json().catch(() => ({})) as { Key?: string }
+    return { key: r.ok ? (j.Key || null) : null, env, has, vivaStatus: r.status }
+  } catch { return { key: null, env, has, vivaStatus: 0 } }
 }

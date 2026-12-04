@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { webhookKey } from '@/lib/viva'
+import { webhookKeyDiag } from '@/lib/viva'
 import { fulfillVivaOrder, getVivaOrder } from '@/lib/viva-fulfill'
 import { createClient } from '@supabase/supabase-js'
 
@@ -15,10 +15,12 @@ import { createClient } from '@supabase/supabase-js'
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
 
 export async function GET() {
-  const key = await webhookKey()
-  if (!key) return NextResponse.json({ error: 'no key' }, { status: 500 })
-  return NextResponse.json({ Key: key })
+  const d = await webhookKeyDiag()
+  // Διάγνωση χωρίς μυστικά: ποια env λείπουν / τι κωδικό έδωσε η Viva (401 = λάθος Merchant ID / API Key).
+  if (!d.key) return NextResponse.json({ error: 'no key', env: d.env, has: d.has, vivaStatus: d.vivaStatus }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
+  return NextResponse.json({ Key: d.key }, { headers: { 'Cache-Control': 'no-store' } })
 }
+export const dynamic = 'force-dynamic'
 
 type VivaEvent = { EventTypeId?: number; EventData?: { OrderCode?: number | string; TransactionId?: string; Amount?: number; ParentId?: string | null } }
 
