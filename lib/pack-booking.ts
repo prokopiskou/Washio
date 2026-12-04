@@ -41,7 +41,7 @@ export function packMismatch(p: Pick<OwnedPack, 'vehicleClass' | 'dows' | 'expir
   if (p.available <= 0) return 'Δεν έχουν μείνει πλυσίματα στο πακέτο (ή είναι ήδη κλεισμένα σε ραντεβού).'
   if (b.slotDate > p.expiresAt.slice(0, 10)) return 'Το πακέτο λήγει πριν από αυτή την ημέρα.'
   if (p.vehicleClass === 'car' && isSuv(b.vehicleType)) return 'Το πακέτο σου είναι για ΙΧ. Για SUV πάρε πακέτο SUV ή πλήρωσε αυτό το πλύσιμο κανονικά.'
-  if (p.dows && p.dows.length && !p.dows.includes(isoDow(b.slotDate))) return `Το πακέτο σου ισχύει ${DOW_LABEL(p.dows)}. Διάλεξε ώρα αυτές τις ημέρες.`
+  if (p.dows && p.dows.length && !p.dows.includes(isoDow(b.slotDate))) return `Το πακέτο σου ισχύει μόνο ${DOW_LABEL(p.dows) === "Δευτ–Πέμ" ? "Δευτέρα έως Πέμπτη" : DOW_LABEL(p.dows)}. Διάλεξε ώρα αυτές τις ημέρες ή πλήρωσε αυτό το πλύσιμο κανονικά.`
   return null
 }
 

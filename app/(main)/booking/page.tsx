@@ -1167,7 +1167,9 @@ function BookingPageContent() {
   }
   // Πρόταση πακέτου (όταν ΔΕΝ έχει ήδη κατάλληλο): το 5άρι χωρίς περιορισμό ημερών, αλλιώς το πρώτο που ταιριάζει στη μέρα.
   const packOffer = !packActive && !isRange && selectedAddons.length === 0 && packInfo && !packInfo.owned.some(o => !o.reason)
-    ? (packInfo.offers.find(o => o.washes === 5 && !o.days && o.fitsDate) || packInfo.offers.find(o => o.fitsDate) || null) : null
+    // Ραντεβού Δευτ–Πέμ → προτείνεται το πακέτο Δευτ–Πέμ (μεγαλύτερη έκπτωση, γεμίζει τις ήσυχες μέρες).
+    // Παρ–Κυρ → το κλασικό 5άρι (το Δευτ–Πέμ δεν μπορεί να καλύψει αυτό το ραντεβού).
+    ? (packInfo.offers.find(o => o.days && o.fitsDate) || packInfo.offers.find(o => o.washes === 5 && !o.days && o.fitsDate) || packInfo.offers.find(o => o.fitsDate) || null) : null
   const buyPack = buyPackId && packOffer && packInfo ? (packInfo.offers.find(o => o.id === buyPackId && o.fitsDate) || null) : null
   const setBuyPackId = (id: string | null) => {
     setBuyPackIdRaw(id)
@@ -1633,7 +1635,7 @@ function BookingPageContent() {
                     <span className={`absolute top-3 right-3 w-[18px] h-[18px] rounded-full border flex items-center justify-center ${active ? 'border-[#0F7A5C] bg-[#0F7A5C]' : 'border-gray-300 bg-white'}`}>
                       {active && <Check size={11} strokeWidth={3} className="text-white" />}
                     </span>
-                    <p className="text-[14px] font-bold text-washio-navy">🎟 Από το πακέτο σου</p>
+                    <p className="text-[14px] font-bold text-washio-navy">{ok ? '🎟 Από το πακέτο σου' : '🎟 Πληρωμή με πακέτο · μη διαθέσιμη'}</p>
                     <p className="text-[12px] text-gray-600 mt-0.5">{o.name} · έμειναν {o.available}{o.days ? ` · ${o.days}` : ''}</p>
                     {!ok && <p className="text-[12px] mt-1 font-medium text-amber-700">{o.reason || 'Τα πρόσθετα δεν περιλαμβάνονται στο πακέτο. Βγάλε τα πρόσθετα για να κλείσεις από το πακέτο.'}</p>}
                     {active && <p className="text-[12px] mt-1 font-semibold" style={{ color: '#0F7A5C' }}>Δεν πληρώνεις τίποτα, ούτε στο πλυντήριο.</p>}
@@ -1657,7 +1659,7 @@ function BookingPageContent() {
                     {on && <Check size={12} strokeWidth={3} className="text-white" />}
                   </span>
                   <p className="text-[15px] font-bold pr-7" style={{ color: '#0F7A5C' }}>🎟 Εξοικονόμησε {eur2(shown.save)} τώρα</p>
-                  <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα</p>
+                  <p className="text-[13px] font-semibold text-washio-navy mt-0.5">−{eur2(off)} σε αυτό το πλύσιμο και στα {shown.washes - 1} επόμενα{shown.days ? ` (${shown.days})` : ''}</p>
                   <p className="text-[12px] text-gray-500 mt-1">
                     {shown.name} · {eur2(shown.price)} · ισχύει {Math.round(shown.validDays / 30)} μήνες{shown.days ? ` · ${shown.days}` : ''} · και για τα άλλα αυτοκίνητά σου
                   </p>
