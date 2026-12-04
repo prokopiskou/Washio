@@ -144,7 +144,12 @@ const T = {
   },
 }
 
+// Προσφορά φαρμακείου (AS Wash&Detailing) έως 31/12/2026.
+const KIT_OFFER_LOC = '019bcedf-9092-484a-971a-8b8a68232cd9'
+const KIT_OFFER_UNTIL = '2026-12-31'
+
 type Addon = {
+  kitOffer?: boolean
   id: string
   name: string
   price: number
@@ -771,7 +776,11 @@ function BookingPageContent() {
         }))
         // Χωρίς τιμή από το πλυντήριο → δεν εμφανίζεται. Τιμή 0 που ΕΒΑΛΕ το πλυντήριο → «Δωρεάν».
         .filter((a: any) => Number(a.price) > 0 || (a.set && Number(a.price) === 0))
-        .sort((a: any, b: any) => (a.sort_order || 0) - (b.sort_order || 0)))
+        .sort((a: any, b: any) => (a.sort_order || 0) - (b.sort_order || 0))
+        // AS Wash: νέο φαρμακείο 12€ ως ΠΡΟΣΦΟΡΑ έως 31/12 (νόμος 1/1/2027) — πρώτο στη λίστα, χρυσό.
+        .map((a: any) => (locationId === KIT_OFFER_LOC && /φαρμακ/i.test(a.name) && athensToday() <= KIT_OFFER_UNTIL
+          ? { ...a, promoTag: `μόνο ${eurN(a.price)}`, promoUntil: KIT_OFFER_UNTIL, kitOffer: true } : a))
+        .sort((a: any, b: any) => (b.kitOffer ? 1 : 0) - (a.kitOffer ? 1 : 0)))
         // Προσφορές σε πρόσθετα (μόνο εμφάνιση — η τελική τιμή υπολογίζεται στον server).
         if (locationId) {
           fetch(`/api/promotions?location=${locationId}`).then(r => r.json()).then(j => {
@@ -1545,14 +1554,14 @@ function BookingPageContent() {
                           <button
                             key={addon.id}
                             onClick={() => toggleAddon(addon.id)}
-                            className={`w-full flex items-center gap-3 px-3.5 py-3 text-left transition-colors ${selected ? 'bg-washio-cyan-light' : addon.orig ? 'bg-[#FFFBEF] active:bg-[#FFF6DC]' : 'bg-white active:bg-gray-50'}`}
-                            style={addon.orig ? { boxShadow: 'inset 0 0 0 1.5px rgba(201,162,39,0.45)', borderRadius: 12 } : undefined}
+                            className={`w-full flex items-center gap-3 px-3.5 py-3 text-left transition-colors ${selected ? 'bg-washio-cyan-light' : (addon.orig || addon.kitOffer) ? 'bg-[#FFFBEF] active:bg-[#FFF6DC]' : 'bg-white active:bg-gray-50'}`}
+                            style={(addon.orig || addon.kitOffer) ? { boxShadow: 'inset 0 0 0 1.5px rgba(201,162,39,0.45)', borderRadius: 12 } : undefined}
                           >
                             <AddonIcon name={addon.name} selected={selected} />
                             <span className={`flex-1 min-w-0 text-[14px] leading-snug ${selected ? 'text-washio-navy font-semibold' : 'text-washio-navy font-medium'}`}>
                               {translateCatalogName(addon.name, locale)}
                               {addon.note && <span className="block text-[11.5px] font-normal text-gray-500 mt-0.5 truncate">{addon.note}</span>}
-                              {addon.orig && (
+                              {(addon.orig || addon.kitOffer) && (
                                 <span className="block text-[10.5px] font-bold tracking-wide mt-0.5" style={{ color: '#8A6A0C' }}>
                                   ★ {locale === 'en' ? 'OFFER' : 'ΠΡΟΣΦΟΡΑ'} {addon.promoTag}{addon.promoUntil ? ` · ${locale === 'en' ? 'until' : 'έως'} ${Number(addon.promoUntil.slice(8, 10))}/${Number(addon.promoUntil.slice(5, 7))}` : ''}
                                 </span>
@@ -1786,8 +1795,12 @@ function BookingPageContent() {
               <p className="mt-1.5 text-[14px] leading-snug text-gray-600">
                 Από <b>1/1/2027</b> το νέο φαρμακείο (16 είδη) είναι υποχρεωτικό σε κάθε αυτοκίνητο. Πάρ’ το μαζί με το πλύσιμο. Σου το δίνουν στο πλυντήριο.
               </p>
-              <div className="mt-3 flex items-center justify-between rounded-2xl border border-washio-border px-3.5 py-3">
-                <span className="text-[14px] font-semibold text-washio-navy">{firstAid.name}</span>
+              <div className="mt-3 flex items-center justify-between rounded-2xl border px-3.5 py-3"
+                style={firstAid.kitOffer ? { background: '#FFFBEF', borderColor: 'rgba(201,162,39,0.45)' } : { borderColor: '#E5EAF0' }}>
+                <span className="text-[14px] font-semibold text-washio-navy">
+                  {firstAid.name}
+                  {firstAid.kitOffer && <span className="block text-[10.5px] font-bold tracking-wide mt-0.5" style={{ color: '#8A6A0C' }}>★ ΠΡΟΣΦΟΡΑ ΕΩΣ 31/12</span>}
+                </span>
                 <span className="text-[16px] font-bold text-washio-navy">{eur2(firstAid.price)}</span>
               </div>
               <button onClick={() => kitAnswer(true)}
