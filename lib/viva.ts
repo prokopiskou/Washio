@@ -12,6 +12,9 @@ const ACCOUNTS = LIVE ? 'https://accounts.vivapayments.com' : 'https://demo-acco
 const API = LIVE ? 'https://api.vivapayments.com' : 'https://demo-api.vivapayments.com'
 const WWW = LIVE ? 'https://www.vivapayments.com' : 'https://demo.vivapayments.com'
 
+// Τιμές env χωρίς κενά/εισαγωγικά (συχνό λάθος στο copy-paste στο Vercel).
+const env = (k: string) => String(process.env[k] || '').trim().replace(/^["']|["']$/g, '')
+
 export const VIVA_PREFIX = 'viva_'
 export const isVivaRef = (id?: string | null) => !!id && id.startsWith(VIVA_PREFIX)
 export const orderCodeOf = (id: string) => id.slice(VIVA_PREFIX.length)
@@ -24,7 +27,7 @@ export function vivaConfigured(): boolean {
 let cached: { token: string; exp: number } | null = null
 async function bearer(): Promise<string> {
   if (cached && cached.exp > Date.now() + 60_000) return cached.token
-  const basic = Buffer.from(`${process.env.VIVA_CLIENT_ID}:${process.env.VIVA_CLIENT_SECRET}`).toString('base64')
+  const basic = Buffer.from(`${env('VIVA_CLIENT_ID')}:${env('VIVA_CLIENT_SECRET')}`).toString('base64')
   const r = await fetch(`${ACCOUNTS}/connect/token`, {
     method: 'POST',
     headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -35,7 +38,7 @@ async function bearer(): Promise<string> {
   cached = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 }
   return j.access_token
 }
-const basicMerchant = () => 'Basic ' + Buffer.from(`${process.env.VIVA_MERCHANT_ID}:${process.env.VIVA_API_KEY}`).toString('base64')
+const basicMerchant = () => 'Basic ' + Buffer.from(`${env('VIVA_MERCHANT_ID')}:${env('VIVA_API_KEY')}`).toString('base64')
 
 export type VivaOrderInput = {
   amountCents: number
@@ -65,7 +68,7 @@ export async function createOrder(o: VivaOrderInput): Promise<string> {
       paymentTimeout: 1800,
       preauth: false,
       allowRecurring: false,
-      sourceCode: process.env.VIVA_SOURCE_CODE,
+      sourceCode: env('VIVA_SOURCE_CODE'),
       tags: o.tags || [],
     }),
   })
@@ -102,7 +105,7 @@ export async function getTransaction(transactionId: string): Promise<VivaTx> {
 
 // Επιστροφή χρημάτων (ολική ή μερική). Θέλει «Allow refunds» ON στο API Access.
 export async function refund(transactionId: string, amountCents: number): Promise<void> {
-  const q = new URLSearchParams({ amount: String(amountCents), sourceCode: String(process.env.VIVA_SOURCE_CODE || '') })
+  const q = new URLSearchParams({ amount: String(amountCents), sourceCode: env('VIVA_SOURCE_CODE') })
   const r = await fetch(`${WWW}/api/transactions/${transactionId}?${q}`, {
     method: 'DELETE',
     headers: { Authorization: basicMerchant() },
@@ -117,7 +120,7 @@ export async function webhookKey(): Promise<string | null> {
 }
 
 // Διάγνωση (χωρίς να δείχνει κλειδιά): ποια env υπάρχουν + τι απάντησε η Viva.
-export async function webhookKeyDiag(): Promise<{ key: string | null; env: string; has: Record<string, boolean>; vivaStatus: number | null }> {
+export async function webhookKeyDiag(): Promise<{ key: string | null; env: string; has: Record<string, boolean>; vivaStatus: number | null; oauthStatus?: number | null; via?: string | null }> {
   const has = {
     VIVA_MERCHANT_ID: !!process.env.VIVA_MERCHANT_ID, VIVA_API_KEY: !!process.env.VIVA_API_KEY,
     VIVA_CLIENT_ID: !!process.env.VIVA_CLIENT_ID, VIVA_CLIENT_SECRET: !!process.env.VIVA_CLIENT_SECRET,
@@ -125,9 +128,21 @@ export async function webhookKeyDiag(): Promise<{ key: string | null; env: strin
   }
   const env = LIVE ? 'live' : 'demo'
   if (!has.VIVA_MERCHANT_ID || !has.VIVA_API_KEY) return { key: null, env, has, vivaStatus: null }
+  // 1) Merchant ID + API Key (Basic) · 2) εναλλακτικά με τα Smart Checkout κλειδιά (OAuth).
+  let vivaStatus: number | null = null
+  let oauthStatus: number | null = null
   try {
     const r = await fetch(`${WWW}/api/messages/config/token`, { headers: { Authorization: basicMerchant() }, cache: 'no-store' })
+    vivaStatus = r.status
     const j = await r.json().catch(() => ({})) as { Key?: string }
-    return { key: r.ok ? (j.Key || null) : null, env, has, vivaStatus: r.status }
-  } catch { return { key: null, env, has, vivaStatus: 0 } }
+    if (r.ok && j.Key) return { key: j.Key, env, has, vivaStatus, oauthStatus, via: 'basic' }
+  } catch { vivaStatus = 0 }
+  try {
+    const r = await fetch(`${API}/acquiring/v1/webhooks/token`, { headers: { Authorization: `Bearer ${await bearer()}` }, cache: 'no-store' })
+    oauthStatus = r.status
+    const j = await r.json().catch(() => ({})) as { Key?: string; key?: string }
+    const k = j.Key || j.key
+    if (r.ok && k) return { key: k, env, has, vivaStatus, oauthStatus, via: 'oauth' }
+  } catch (e) { oauthStatus = e instanceof Error && e.message.startsWith('Viva token') ? Number(e.message.split(' ')[2]) || -1 : -1 }
+  return { key: null, env, has, vivaStatus, oauthStatus, via: null }
 }

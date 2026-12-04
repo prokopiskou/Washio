@@ -17,7 +17,7 @@ const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPAB
 export async function GET() {
   const d = await webhookKeyDiag()
   // Διάγνωση χωρίς μυστικά: ποια env λείπουν / τι κωδικό έδωσε η Viva (401 = λάθος Merchant ID / API Key).
-  if (!d.key) return NextResponse.json({ error: 'no key', env: d.env, has: d.has, vivaStatus: d.vivaStatus }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
+  if (!d.key) return NextResponse.json({ error: 'no key', env: d.env, has: d.has, vivaStatus: d.vivaStatus, oauthStatus: d.oauthStatus }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
   return NextResponse.json({ Key: d.key }, { headers: { 'Cache-Control': 'no-store' } })
 }
 export const dynamic = 'force-dynamic'
