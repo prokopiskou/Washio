@@ -289,6 +289,8 @@ function ConfirmedContent() {
                   ? <>Επιβεβαιώνουμε<br />την πληρωμή σου…</>
                   : payState === 'slow'
                   ? <>Η πληρωμή<br />ολοκληρώθηκε ✅</>
+                  : params.get('moved') === '1'
+                  ? <>Η ώρα σου<br />άλλαξε ✅</>
                   : <>{t.confirmedTitle1}<br />{t.confirmedTitle2}</>}
               </h1>
               <p className="text-[14px] text-gray-500 text-center mt-2">
@@ -427,6 +429,22 @@ function ConfirmedContent() {
 
           {/* Actions */}
           <div className="flex flex-col gap-2.5 mt-6">
+            {/* Θέλει άλλη ώρα αμέσως μετά την κράτηση → αλλαγή ώρας (όχι νέα κράτηση + ακύρωση). */}
+            {payState === 'ok' && bookingRef && bookingRef !== '-----' && (
+              <button
+                onClick={async () => {
+                  try {
+                    const { data } = await createClient().from('bookings').select('id').eq('booking_ref', bookingRef).maybeSingle()
+                    if (data?.id) { router.push(`/profile/bookings/${data.id}?reschedule=1`); return }
+                  } catch { /* fallback */ }
+                  router.push('/profile/bookings')
+                }}
+                className="w-full rounded-xl bg-white border border-gray-200 text-gray-900 text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2"
+                style={{ height: 52 }}
+              >
+                🔁 Αλλαγή ώρας
+              </button>
+            )}
             <button
               onClick={() => router.push('/profile/bookings')}
               className="w-full h-13 rounded-xl bg-gray-900 text-white text-[15px] font-semibold tracking-tight flex items-center justify-center"

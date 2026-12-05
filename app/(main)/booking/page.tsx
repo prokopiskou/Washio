@@ -482,6 +482,11 @@ function BookingPageContent() {
   const [kitModal, setKitModal] = useState<null | 'cash' | 'card'>(null)
   const kitAskedRef = useRef(false)
   const [kitResume, setKitResume] = useState<null | 'cash' | 'card'>(null)
+  // Έχει ήδη ενεργό ραντεβού στο ίδιο πλυντήριο/υπηρεσία → «Μετέφερέ το εδώ» αντί για νέα κράτηση + ακύρωση.
+  type ExistingBk = { id: string; booking_ref: string; slot_date: string; slot_start_time: string; stripe_payment_status: string | null; total_amount: number | null; coupon_amount: number | null; car_plate: string | null }
+  const [existingBk, setExistingBk] = useState<ExistingBk | null>(null)
+  const [moveBusy, setMoveBusy] = useState(false)
+  const [moveDismissed, setMoveDismissed] = useState(false)
   const [showPayment, setShowPayment] = useState(false)
   const [clientSecret, setClientSecret] = useState('')
   const [customerSessionClientSecret, setCustomerSessionClientSecret] = useState<string | undefined>(undefined)
@@ -807,6 +812,15 @@ function BookingPageContent() {
       if (!user) { setSessionLoading(false); return }
 
       if (user.email) setEmail(user.email)
+      // Ενεργό μελλοντικό ραντεβού στο ίδιο πλυντήριο + υπηρεσία (π.χ. έκλεισε και θέλει άλλη ώρα).
+      if (locationId && serviceId) {
+        supabase.from('bookings')
+          .select('id, booking_ref, slot_date, slot_start_time, stripe_payment_status, total_amount, coupon_amount, car_plate')
+          .eq('user_id', user.id).eq('location_id', locationId).eq('service_id', serviceId)
+          .in('status', ['confirmed', 'pending']).is('checked_in_at', null).gte('slot_date', athensToday())
+          .order('created_at', { ascending: false }).limit(1)
+          .then(({ data }) => { const b = (data || [])[0] as ExistingBk | undefined; if (b) setExistingBk(b) }, () => {})
+      }
 
       setWalletCredit(Number((profileData as { referral_credit?: number } | null)?.referral_credit) || 0)
       if (profileData?.phone) setPhone(profileData.phone)
@@ -1217,6 +1231,32 @@ function BookingPageContent() {
       setSelectedAddons(prev => prev.includes(firstAid.id) ? prev : [...prev, firstAid.id])
       setKitResume(m) // συνεχίζει ΜΕΤΑ το render, με το νέο ποσό (φρέσκο state)
     } else if (m === 'cash') void handleCashBooking(); else void handleProceedToPayment()
+  }
+
+  // Μεταφορά του υπάρχοντος ραντεβού σε αυτή την ώρα (api/bookings/reschedule) — ίδιος κωδικός, χωρίς ακύρωση.
+  const existingSameSlot = !!existingBk && existingBk.slot_date === dateStr && String(existingBk.slot_start_time).slice(0, 5) === slotTime.slice(0, 5)
+  const showMove = !!existingBk && !moveDismissed && !existingSameSlot
+  const moveExisting = async () => {
+    if (!existingBk || moveBusy || !service) return
+    mediumTap()
+    setMoveBusy(true)
+    try {
+      const res = await fetch('/api/bookings/reschedule', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: existingBk.id, slotDate: dateStr, slotStartTime: slotTime }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.success) { errorHaptic(); alert(data.error || t.somethingWrong); setMoveBusy(false); return }
+      funnel('rescheduled', { locationId, once: false, meta: { ref: existingBk.booking_ref, from: 'checkout' } })
+      const ps = existingBk.stripe_payment_status
+      const q = new URLSearchParams({
+        email, date: formattedDate, time: slotTime, service: service.name, plate: existingBk.car_plate || plate,
+        total: String(Math.max(0, (Number(existingBk.total_amount) || 0) - (Number(existingBk.coupon_amount) || 0))),
+        ref: existingBk.booking_ref, d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''),
+        moved: '1', ...(ps === 'pay_at_venue' ? { method: 'cash' } : ps === 'pack' ? { method: 'pack' } : {}),
+      })
+      router.push(`/booking/confirmed?${q.toString()}`)
+    } catch { errorHaptic(); alert(t.somethingWrong); setMoveBusy(false) }
   }
 
   const handleCashBooking = async () => {
@@ -1668,6 +1708,24 @@ function BookingPageContent() {
           <p className="text-[11px] text-gray-400 text-center">
             {payMethod === 'venue' ? t.freeCancelVenue : t.freeCancel}
           </p>
+
+          {/* ── Έχει ήδη ραντεβού εδώ → «Μετέφερέ το σε αυτή την ώρα» (όχι νέα κράτηση + ακύρωση) ── */}
+          {showMove && existingBk && (
+            <div className="mt-5 rounded-[16px] border-[1.5px] border-[#078EAD] bg-washio-cyan-light/40 px-3.5 py-3">
+              <p className="text-[14px] font-bold text-washio-navy">🔁 Έχεις ήδη ραντεβού εδώ</p>
+              <p className="text-[13px] text-gray-600 mt-0.5">
+                {(() => { const d0 = new Date(existingBk.slot_date + 'T12:00:00'); return `${WEEKDAYS[locale][d0.getDay()]} ${d0.getDate()} ${MONTHS_SHORT[locale][d0.getMonth()]}, ${String(existingBk.slot_start_time).slice(0, 5)}` })()}
+                {' '}· {existingBk.booking_ref}. Θες να το μεταφέρεις σε <b>{fullFormattedDate}, {slotTime.slice(0, 5)}</b>;
+              </p>
+              <button type="button" onClick={moveExisting} disabled={moveBusy}
+                className="mt-2.5 w-full h-11 rounded-xl text-[14px] font-semibold text-white disabled:opacity-50" style={{ background: '#10182A' }}>
+                {moveBusy ? t.confirming : 'Μετέφερε το ραντεβού μου εδώ'}
+              </button>
+              <button type="button" onClick={() => setMoveDismissed(true)} className="mt-1.5 w-full text-[12px] font-medium text-gray-500">
+                Όχι, θέλω ακόμα μία κράτηση
+              </button>
+            </div>
+          )}
 
           {/* ── Πακέτο: «Από το πακέτο σου» (έχει) ή πρόταση αγοράς (δεν έχει) ── */}
           {!isRange && packInfo && packInfo.owned.length > 0 && (

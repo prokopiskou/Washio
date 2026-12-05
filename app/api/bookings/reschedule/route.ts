@@ -5,6 +5,7 @@ import { isAdminEmail } from '@/lib/admins'
 import { checkSlotAvailability, shouldNotifyOwnerNow } from '@/lib/availability-server'
 import { athensEpoch } from '@/lib/time'
 import { sendPush, getLocationOwnerId } from '@/lib/push'
+import { isoDow, DOW_LABEL } from '@/lib/pack-booking'
 
 // ============================================================
 // Αλλαγή ώρας κράτησης — ΜΟΝΟ μέσω server.
@@ -34,15 +35,26 @@ export async function POST(req: NextRequest) {
 
     const { data: booking } = await admin
       .from('bookings')
-      .select('id, user_id, location_id, service_id, slot_date, slot_start_time, status, booking_ref, locations(name)')
+      .select('id, user_id, location_id, service_id, slot_date, slot_start_time, status, booking_ref, stripe_payment_status, checked_in_at, locations(name)')
       .eq('id', bookingId)
       .maybeSingle()
     if (!booking) return NextResponse.json({ error: 'Η κράτηση δεν βρέθηκε' }, { status: 404 })
     if (!isAdmin && booking.user_id !== user.id) {
       return NextResponse.json({ error: 'Δεν επιτρέπεται' }, { status: 403 })
     }
-    if (!['confirmed', 'pending'].includes(String(booking.status))) {
+    if (!['confirmed', 'pending'].includes(String(booking.status)) || booking.checked_in_at) {
       return NextResponse.json({ error: 'Η κράτηση δεν μπορεί να αλλάξει.' }, { status: 409 })
+    }
+    // Από πακέτο: η νέα μέρα πρέπει να ισχύει για το πακέτο (π.χ. Δευτ–Πέμ, λήξη).
+    if (booking.stripe_payment_status === 'pack' && /^\d{4}-\d{2}-\d{2}$/.test(String(slotDate))) {
+      const { data: red } = await admin.from('pack_redemptions').select('pack_purchases(allowed_dows, expires_at)').eq('booking_id', booking.id).maybeSingle()
+      const pu = (red as { pack_purchases?: { allowed_dows?: number[] | null; expires_at?: string } | null } | null)?.pack_purchases
+      if (pu?.allowed_dows?.length && !pu.allowed_dows.includes(isoDow(String(slotDate)))) {
+        return NextResponse.json({ error: `Το πακέτο σου ισχύει μόνο ${DOW_LABEL(pu.allowed_dows) === 'Δευτ–Πέμ' ? 'Δευτέρα έως Πέμπτη' : DOW_LABEL(pu.allowed_dows)}. Διάλεξε μία από αυτές τις μέρες.` }, { status: 409 })
+      }
+      if (pu?.expires_at && String(slotDate) > pu.expires_at.slice(0, 10)) {
+        return NextResponse.json({ error: 'Το πακέτο λήγει πριν από αυτή τη μέρα.' }, { status: 409 })
+      }
     }
 
     // Κανόνας πελάτη: ≥2 ώρες πριν ΚΑΙ στο παλιό ΚΑΙ στο νέο ραντεβού.
@@ -93,13 +105,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Ενημέρωση πλυντηρίου (ίδιος κανόνας με νέες κρατήσεις: σήμερα + ανοιχτό).
+    // Ενημέρωση πλυντηρίου: αν η ΠΑΛΙΑ ή η ΝΕΑ ώρα είναι σήμερα (και είναι ανοιχτό) — αλλιώς περιμένει
+    // στις 17:00 έναν πελάτη που μετέφερε για αύριο. Από → προς, ώστε να μη χρειάζεται να ψάξει.
     try {
-      if (await shouldNotifyOwnerNow(admin, booking.location_id, String(slotDate))) {
+      const oldDate = String(booking.slot_date), oldTime = String(booking.slot_start_time).slice(0, 5)
+      const MON = ['Ιαν', 'Φεβ', 'Μαρ', 'Απρ', 'Μαΐ', 'Ιουν', 'Ιουλ', 'Αυγ', 'Σεπ', 'Οκτ', 'Νοε', 'Δεκ']
+      const lbl = (d: string, t: string) => { const x = new Date(d + 'T12:00:00'); return `${x.getDate()} ${MON[x.getMonth()]} ${t}` }
+      if (await shouldNotifyOwnerNow(admin, booking.location_id, String(slotDate)) || await shouldNotifyOwnerNow(admin, booking.location_id, oldDate)) {
         const ownerId = await getLocationOwnerId(booking.location_id)
         await sendPush(ownerId, {
           title: 'Αλλαγή ώρας κράτησης 🔄',
-          body: `${booking.booking_ref} → ${hhmm} (${slotDate})`,
+          body: `${booking.booking_ref}: ${lbl(oldDate, oldTime)} → ${lbl(String(slotDate), hhmm)}`,
           url: `/dashboard?booking=${booking.id}`,
         })
       }

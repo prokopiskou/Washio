@@ -26,7 +26,7 @@ const T = {
     booking: 'Κράτηση', bookingRef: 'Κωδικός κράτησης', map: 'Χάρτης',
     qrTitle: 'Δείξε το στο πλυντήριο', qrSub: 'Σκανάρεται όταν φτάσεις — και είσαι έτοιμος.',
     date: 'Ημερομηνία', time: 'Ώρα', service: 'Υπηρεσία', plate: 'Πινακίδα', total: 'Σύνολο',
-    changeDate: 'Αλλαγή ημερομηνίας', cancelBooking: 'Ακύρωση κράτησης',
+    changeDate: 'Αλλαγή ώρας', cancelBooking: 'Ακύρωση κράτησης',
     reason1: 'Άλλαξαν τα σχέδιά μου',
     reason2: 'Βρήκα φθηνότερη επιλογή',
     reason3: 'Δεν είμαι σίγουρος για την ώρα',
@@ -82,7 +82,7 @@ const T = {
     booking: 'Booking', bookingRef: 'Booking reference', map: 'Map',
     qrTitle: 'Show this at the car wash', qrSub: 'They scan it when you arrive — that’s it.',
     date: 'Date', time: 'Time', service: 'Service', plate: 'Plate', total: 'Total',
-    changeDate: 'Change date', cancelBooking: 'Cancel booking',
+    changeDate: 'Change time', cancelBooking: 'Cancel booking',
     reason1: 'My plans changed',
     reason2: 'I found a cheaper option',
     reason3: "I'm not sure about the time",
@@ -683,9 +683,9 @@ export default function BookingDetailPage() {
               <div className="flex justify-center">
                 <button
                   onClick={handleRescheduleClick}
-                  className="rounded-lg bg-white border border-gray-200 text-gray-500 text-[12px] font-medium tracking-tight inline-flex items-center justify-center gap-1.5 px-3 py-1.5"
+                  className="w-full rounded-2xl bg-white border border-gray-200 text-gray-900 text-[14px] font-semibold tracking-tight inline-flex items-center justify-center gap-2 py-3.5"
                 >
-                  <CalendarClock size={13} strokeWidth={1.6} />
+                  <CalendarClock size={16} strokeWidth={1.8} />
                   {t.changeDate}
                 </button>
               </div>
