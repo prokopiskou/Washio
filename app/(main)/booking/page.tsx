@@ -697,8 +697,13 @@ function BookingPageContent() {
       }
 
       track('checkout_started')
-      // (28/11) Το AddToCart στέλνεται πλέον στο πάτημα πλυντηρίου στον χάρτη (περισσότερα σήματα για το Meta).
-      // Εδώ μένει μόνο το InitiateCheckout (παρακάτω, στο «Πληρωμή»).
+      // AddToCart = έφτασε στο checkout (5/12). Από 28/11 έως 5/12 μετρούσε το άνοιγμα πλυντηρίου στον
+      // χάρτη → η local_booking βελτιστοποιούσε για πατήματα πινέζας, όχι για κρατήσεις. Μία φορά ανά πλυντήριο/συνεδρία.
+      try {
+        const k = 'ws_atc_co_' + locationId
+        if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); trackEvent('AddToCart', { content_type: 'wash', content_ids: [locationId || serviceId] }) }
+      } catch { trackEvent('AddToCart', { content_type: 'wash', content_ids: [locationId || serviceId] }) }
+      // InitiateCheckout στο «Πληρωμή» (παρακάτω).
       funnel('booking_page', { locationId, meta: { guest: !user } })
 
       // ΟΛΑ τα queries ΠΑΡΑΛΛΗΛΑ (πριν: 5 διαδοχικά round-trips).
