@@ -49,6 +49,47 @@ export function MetricsPanel() {
 
   return (
     <div className="space-y-4">
+      {/* Πρώτο: πορεία ανά μέρα με % σε κάθε βήμα (χάρτης → πλυντήριο → υπηρεσία → «Κλείσε» → checkout → κράτηση). */}
+      {/* Πορεία ανά μέρα */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-4">
+        <p className="text-[15px] font-bold text-gray-900">Πορεία ανά μέρα</p>
+        <p className="text-[12px] text-gray-500 mt-0.5">Μοναδικοί επισκέπτες σε κάθε βήμα · % = από το προηγούμενο βήμα.</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="text-[12px] min-w-[880px] w-full">
+            <thead><tr className="text-gray-400 border-b border-gray-100">
+              <th className="text-left font-medium py-1 pr-2">Μέρα</th>
+              <th className={th}>Χάρτης</th><th className={th}>Πλυντ.</th><th className={th}>Όχημα</th><th className={th}>Υπηρ.</th><th className={th}>«Κλείσε»</th>
+              <th className={th}>Checkout</th><th className={th}>Κρατήσεις</th><th className={th}>Κάρτα</th><th className={th}>Ακυρ.</th><th className={th}>Δεν ήρθαν</th>
+              <th className={th}>Προμήθεια</th><th className={th}>Διαφήμιση</th><th className={th}>€/κράτηση</th>
+            </tr></thead>
+            <tbody>{days.map(x => (
+              <tr key={x.d} className="border-b border-gray-50">
+                <td className="py-1.5 pr-2 text-gray-700 whitespace-nowrap">{dayLbl(x.d)}</td>
+                <td className={td}>{x.map_open}</td>
+                <td className={td}>{x.washer_open} <span className="text-gray-400">{pct(x.washer_open, x.map_open)}</span></td>
+                <td className={td}>{x.picker_open ? <>{x.car_picked}/{x.picker_open} <span className="text-gray-400">{pct(x.car_picked, x.picker_open)}</span></> : '—'}</td>
+                <td className={td}>{x.service_select} <span className="text-gray-400">{pct(x.service_select, x.washer_open)}</span></td>
+                <td className={td}>{x.book_click} <span className="text-gray-400">{pct(x.book_click, x.service_select)}</span></td>
+                <td className={td}>{x.booking_page}</td>
+                <td className={td + ' font-semibold'}>{x.bookings} <span className="text-gray-400 font-normal">{pct(x.bookings, x.booking_page)}</span></td>
+                <td className={td}>{pct(x.card, x.bookings)}</td>
+                <td className={td}>{x.cancelled}</td>
+                <td className={td}>{x.no_show}</td>
+                <td className={td}>{eur(x.commission)}</td>
+                <td className={td}>{x.ad_spend ? eur(x.ad_spend) : '—'}</td>
+                <td className={td}>{x.ad_spend && x.bookings ? eur(x.ad_spend / x.bookings) : '—'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-[12px] text-gray-500">Κόστος διαφήμισης:</span>
+          <input type="date" value={spendDay} onChange={e => setSpendDay(e.target.value)} className="h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
+          <input value={spendAmt} onChange={e => setSpendAmt(e.target.value)} inputMode="decimal" placeholder="€" className="w-24 h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
+          <button onClick={async () => { if (await post({ action: 'spend', day: spendDay, amount: Number(String(spendAmt).replace(',', '.')) })) setSpendAmt('') }}
+            disabled={!spendDay || !spendAmt} className="h-9 px-3 rounded-lg bg-gray-900 text-white text-[12px] font-semibold disabled:opacity-40">Αποθήκευση</button>
+        </div>
+      </div>
       <RetentionCard rows={data.retention || []} app={data.app} />
       <CacChart days={data.cac || []} />
 
@@ -94,46 +135,6 @@ export function MetricsPanel() {
         </div>
       </div>
 
-      {/* Πορεία ανά μέρα */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-4">
-        <p className="text-[15px] font-bold text-gray-900">Πορεία ανά μέρα</p>
-        <p className="text-[12px] text-gray-500 mt-0.5">Μοναδικοί επισκέπτες σε κάθε βήμα · % = από το προηγούμενο βήμα.</p>
-        <div className="mt-3 overflow-x-auto">
-          <table className="text-[12px] min-w-[880px] w-full">
-            <thead><tr className="text-gray-400 border-b border-gray-100">
-              <th className="text-left font-medium py-1 pr-2">Μέρα</th>
-              <th className={th}>Χάρτης</th><th className={th}>Πλυντ.</th><th className={th}>Όχημα</th><th className={th}>Υπηρ.</th><th className={th}>«Κλείσε»</th>
-              <th className={th}>Checkout</th><th className={th}>Κρατήσεις</th><th className={th}>Κάρτα</th><th className={th}>Ακυρ.</th><th className={th}>Δεν ήρθαν</th>
-              <th className={th}>Προμήθεια</th><th className={th}>Διαφήμιση</th><th className={th}>€/κράτηση</th>
-            </tr></thead>
-            <tbody>{days.map(x => (
-              <tr key={x.d} className="border-b border-gray-50">
-                <td className="py-1.5 pr-2 text-gray-700 whitespace-nowrap">{dayLbl(x.d)}</td>
-                <td className={td}>{x.map_open}</td>
-                <td className={td}>{x.washer_open} <span className="text-gray-400">{pct(x.washer_open, x.map_open)}</span></td>
-                <td className={td}>{x.picker_open ? <>{x.car_picked}/{x.picker_open} <span className="text-gray-400">{pct(x.car_picked, x.picker_open)}</span></> : '—'}</td>
-                <td className={td}>{x.service_select} <span className="text-gray-400">{pct(x.service_select, x.washer_open)}</span></td>
-                <td className={td}>{x.book_click} <span className="text-gray-400">{pct(x.book_click, x.service_select)}</span></td>
-                <td className={td}>{x.booking_page}</td>
-                <td className={td + ' font-semibold'}>{x.bookings} <span className="text-gray-400 font-normal">{pct(x.bookings, x.booking_page)}</span></td>
-                <td className={td}>{pct(x.card, x.bookings)}</td>
-                <td className={td}>{x.cancelled}</td>
-                <td className={td}>{x.no_show}</td>
-                <td className={td}>{eur(x.commission)}</td>
-                <td className={td}>{x.ad_spend ? eur(x.ad_spend) : '—'}</td>
-                <td className={td}>{x.ad_spend && x.bookings ? eur(x.ad_spend / x.bookings) : '—'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-gray-500">Κόστος διαφήμισης:</span>
-          <input type="date" value={spendDay} onChange={e => setSpendDay(e.target.value)} className="h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
-          <input value={spendAmt} onChange={e => setSpendAmt(e.target.value)} inputMode="decimal" placeholder="€" className="w-24 h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
-          <button onClick={async () => { if (await post({ action: 'spend', day: spendDay, amount: Number(String(spendAmt).replace(',', '.')) })) setSpendAmt('') }}
-            disabled={!spendDay || !spendAmt} className="h-9 px-3 rounded-lg bg-gray-900 text-white text-[12px] font-semibold disabled:opacity-40">Αποθήκευση</button>
-        </div>
-      </div>
       {err && <p className="text-[12px] text-red-600">{err}</p>}
     </div>
   )
