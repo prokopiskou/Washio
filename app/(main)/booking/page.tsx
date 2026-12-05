@@ -222,7 +222,7 @@ function MapThumb() {
   )
 }
 
-function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh, packBuy }: {
+function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh, packBuy, onPayStart }: {
   dateIso: string; durMin: number; locId: string; cc?: string
   serviceFee: number
   total: number
@@ -236,6 +236,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
   clientSecret: string
   veh?: string
   packBuy?: boolean // πληρώνει πακέτο που κλείνει ΚΑΙ αυτή την ώρα (lib/packs → bookWithPack)
+  onPayStart?: () => void // σύγχρονο (χωρίς await — το Apple Pay θέλει το sheet μέσα στο πάτημα)
   plate: string
   bookingRef: string
 }) {
@@ -281,6 +282,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
   }, [stripe])
 
   const handleSubmit = async () => {
+    try { onPayStart?.() } catch { /* tracking only */ }
     if (!stripe || !elements || !clientSecret) {
       setError(t.paymentSystemNotReady)
       errorHaptic()
@@ -547,9 +549,12 @@ function BookingPageContent() {
   const pendingRef = useRef<'cash' | 'card' | null>(null)
   const paymentAnchorRef = useRef<HTMLDivElement>(null)
 
-  // Με το που εμφανίζεται το payment (πρώτο tap), κατεβάζουμε την οθόνη στο σημείο της κάρτας.
+  // Με το που εμφανίζεται το payment ΑΠΟ ΠΑΤΗΜΑ, κατεβάζουμε την οθόνη στο σημείο της κάρτας.
+  // (Όταν η φόρμα ανοίγει μόνη της στην είσοδο, ΔΕΝ πηδάμε κάτω — ο πελάτης βλέπει πρώτα τη σύνοψη.)
+  const wantScrollRef = useRef(false)
   useEffect(() => {
-    if (showPayment && clientSecret) {
+    if (showPayment && clientSecret && wantScrollRef.current) {
+      wantScrollRef.current = false
       const id = setTimeout(() => {
         paymentAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }, 350)
@@ -1131,6 +1136,15 @@ function BookingPageContent() {
       return
     }
 
+    wantScrollRef.current = true
+    await openStripeForm(false)
+  }
+
+  // Φόρμα κάρτας (Stripe). auto=true: ανοίγει μόνη της όταν είναι επιλεγμένη η «Κάρτα» (χωρίς πάτημα,
+  // χωρίς alert σε σφάλμα, χωρίς pay_click — αυτό μετράει στο «Πληρωμή»).
+  const openStripeForm = async (auto: boolean) => {
+    if (!service) return
+    autoOpenKeyRef.current = payKey
     // Χρησιμοποίησε το ΗΔΗ προετοιμασμένο intent (prefetch) — αλλιώς φτιάξ' το τώρα.
     let data = await fetchIntent(service, plate, selectedAddons)
     if (data.error) {
@@ -1139,6 +1153,7 @@ function BookingPageContent() {
       data = await fetchIntent(service, plate, selectedAddons)
     }
     if (data.error || !data.clientSecret) {
+      if (auto) return
       errorHaptic()
       alert(data.error || t.couldNotStartPayment)
       return
@@ -1149,7 +1164,14 @@ function BookingPageContent() {
     setBookingRef(data.bookingRef || '')
     setCheckinCc(String(data.checkin || ''))
     setShowPayment(true)
-    // Έφτασε στην οθόνη πληρωμής (κάρτα).
+    if (!auto) trackCardStart()
+  }
+  // «Ξεκίνησε πληρωμή με κάρτα» (Meta InitiateCheckout + funnel pay_click): σε πάτημα «Κάρτα»/«Συνέχεια»
+  // ή —όταν η φόρμα άνοιξε μόνη της— στο «Πληρωμή».
+  const cardStartTrackedRef = useRef('')
+  const trackCardStart = () => {
+    if (cardStartTrackedRef.current === payKey) return
+    cardStartTrackedRef.current = payKey
     trackEvent('InitiateCheckout', { value: total, currency: 'EUR', content_ids: [locationId || serviceId] })
     funnel('pay_click', { locationId, meta: { method: 'card', total, def: payDefault, fee: serviceFee } })
   }
@@ -1162,12 +1184,31 @@ function BookingPageContent() {
     if (m === 'venue') { if (showPayment) { setShowPayment(false); setClientSecret('') } return }
     // Viva = μετάβαση σε άλλη σελίδα → ΜΟΝΟ με το κουμπί, όχι με την επιλογή «Κάρτα».
     if (cardProvider === 'viva' || buyPackId) return
-    if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) withKit('card')
+    if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) { wantScrollRef.current = true; void openStripeForm(false) }
   }
+
+
 
   // Πακέτο: ισχύει χωρίς πρόσθετα (τα πρόσθετα δεν περιλαμβάνονται). Ο server ξαναελέγχει τα πάντα.
   const packActive = !!usePackId && selectedAddons.length === 0 && !!packInfo?.owned.some(o => o.id === usePackId && !o.reason)
   const usedPack = packInfo?.owned.find(o => o.id === usePackId) || null
+
+  // ── Η «Κάρτα» είναι επιλεγμένη → η φόρμα κάρτας φαίνεται ΑΜΕΣΩΣ (όχι μετά από 2ο πάτημα). ──
+  // Αν αλλάξει κάτι που αλλάζει το ποσό ή τα στοιχεία της κράτησης (υπηρεσία, πρόσθετα, όχημα, πινακίδα),
+  // η φόρμα ξαναστήνεται με νέο intent (debounce για την πληκτρολόγηση).
+  const payKey = JSON.stringify([service?.id || '', [...selectedAddons].sort(), vehicleType, carModel, isTaxi, plate.trim().toUpperCase()])
+  const autoOpenKeyRef = useRef('')
+  useEffect(() => {
+    if (payMethod !== 'card' || cardProvider !== 'stripe' || buyPackId || packActive || isRange || isGuest || sessionLoading || !service || !canProceed || cashLoading) return
+    if (showPayment && autoOpenKeyRef.current === payKey) return
+    if (!showPayment && autoOpenKeyRef.current === payKey) return // ήδη δοκιμάστηκε (π.χ. σφάλμα) — όχι βρόχος
+    const tm = setTimeout(() => {
+      if (showPayment) { setShowPayment(false); setClientSecret(''); intentCacheRef.current = null }
+      void openStripeForm(true)
+    }, showPayment ? 900 : 250)
+    return () => clearTimeout(tm)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payKey, payMethod, cardProvider, buyPackId, packActive, isRange, isGuest, sessionLoading, service, canProceed, cashLoading, showPayment])
   const handlePackBooking = async () => {
     if (!service || !usePackId || packBusy || !canProceed) return
     mediumTap()
@@ -1896,31 +1937,13 @@ function BookingPageContent() {
             }
           }}>
             <CheckoutForm
-              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} email={email} phone={phone} service={buyPack?.upgrade && buyPack.serviceName ? { ...service, name: buyPack.serviceName } : service}
+              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} onPayStart={buyPack ? undefined : trackCardStart} email={email} phone={phone} service={buyPack?.upgrade && buyPack.serviceName ? { ...service, name: buyPack.serviceName } : service}
               formattedDate={formattedDate} slotTime={slotTime}
               clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={serviceFee}
               dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc} veh={vehicleType}
             />
           </Elements>
 
-          {/* Δευτερεύουσα επιλογή: μετρητά στο κατάστημα (διακριτική) */}
-          <div className="px-5 mt-4 mb-2">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="flex-1 h-px bg-gray-100" />
-              <span className="text-[11px] text-gray-300">{t.or}</span>
-              <div className="flex-1 h-px bg-gray-100" />
-            </div>
-            <button
-              onClick={() => withKit('cash')}
-              disabled={cashLoading}
-              className="w-full h-12 rounded-xl border-[1.5px] border-[#078EAD] bg-white text-[14px] font-semibold text-[#078EAD] flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.99] transition-transform"
-            >
-              {cashLoading ? t.confirming : `${t.switchToVenue}${couponPreview > 0 || creditFor('venue') > 0 ? ` · ${eur2(total - creditFor('venue'))}` : ''}`}
-            </button>
-            <p className="text-[10px] text-gray-400 text-center mt-2 leading-snug">
-              {t.cashHint}
-            </p>
-          </div>
           </>
         ) : (
           <div
