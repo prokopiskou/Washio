@@ -77,10 +77,16 @@ export async function campaignAudience(db: SupabaseClient, c: Campaign): Promise
     for (const r of (bk || []) as { user_id: string | null }[]) if (r.user_id) ids.delete(r.user_id)
   }
   // Μόνο όσοι έχουν ακόμα τουλάχιστον τόσο υπόλοιπο κουπονιού (π.χ. 3€ — δεν το χρησιμοποίησαν στο μεταξύ).
+  // Σε κομμάτια των 300: ένα .in() με >~300 ids σκάει σιωπηλά (μεγάλο URL) → κοινό 0 (έγινε 1/12 και 4/12).
   if (seg.min_credit && ids.size) {
-    const { data: pr } = await db.from('profiles').select('id, referral_credit').in('id', [...ids])
-    const okIds = new Set(((pr || []) as { id: string; referral_credit: number }[]).filter(p => Number(p.referral_credit) >= seg.min_credit!).map(p => p.id))
-    for (const id of [...ids]) if (!okIds.has(id)) ids.delete(id)
+    const all = [...ids]
+    const okIds = new Set<string>()
+    for (let i = 0; i < all.length; i += 300) {
+      const { data: pr, error } = await db.from('profiles').select('id, referral_credit').in('id', all.slice(i, i + 300))
+      if (error) throw new Error('min_credit: ' + error.message)
+      for (const p of (pr || []) as { id: string; referral_credit: number }[]) if (Number(p.referral_credit) >= seg.min_credit!) okIds.add(p.id)
+    }
+    for (const id of all) if (!okIds.has(id)) ids.delete(id)
   }
   // Μόνο όσοι έχουν ΛΙΓΟΤΕΡΟ υπόλοιπο από αυτό (π.χ. < 3 → χρησιμοποίησαν ήδη το −3€).
   if (seg.max_credit != null && ids.size) {
