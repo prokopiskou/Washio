@@ -25,8 +25,9 @@ import CheckinScanner from '@/components/CheckinScanner'
 import { StoreScannerLink } from '@/components/StoreScannerLink'
 import { rangeLabel, RANGE_SVC_COLS, type RangeSvc } from '@/lib/range-price'
 import { WasherUpdates } from '@/components/dashboard/WasherUpdates'
+import { SuppliesPanel } from '@/components/dashboard/SuppliesPanel'
 
-type TabKey = 'overview' | 'bookings' | 'calendar' | 'services' | 'promotions' | 'hours' | 'settings' | 'staff' | 'feedback' | 'updates'
+type TabKey = 'overview' | 'bookings' | 'calendar' | 'services' | 'promotions' | 'supplies' | 'hours' | 'settings' | 'staff' | 'feedback' | 'updates'
 type Period = '7D' | '30D' | '3M' | '6M' | '12M'
 type Metric = 'revenue' | 'bookings'
 
@@ -270,6 +271,15 @@ export default function DashboardPage() {
   }, [])
   const [loading, setLoading] = useState(true)
   const [location, setLocation] = useState<any | null>(null)
+  // «Προμήθειες»: η καρτέλα φαίνεται μόνο σε όσα πλυντήρια έχουν ενεργοποιηθεί (app_settings 'supplies') ή σε admin.
+  const [suppliesOn, setSuppliesOn] = useState(false)
+  useEffect(() => {
+    const id = location?.id as string | undefined
+    if (!id) return
+    let live = true
+    fetch(`/api/dashboard/supplies?location=${id}&probe=1`).then(r => r.json()).then(j => { if (live) setSuppliesOn(!!j.enabled) }).catch(() => null)
+    return () => { live = false }
+  }, [location?.id])
   const [bookings, setBookings] = useState<Booking[]>([])
   const [services, setServices] = useState<DashboardService[]>([])
   const [hours, setHours] = useState<LocationHour[]>(defaultHours)
@@ -1219,6 +1229,7 @@ export default function DashboardPage() {
             ['calendar', t('Ημερολόγιο')],
             ['services', t('Υπηρεσίες')],
             ['promotions', `${isAdminUser ? '' : '🔒 '}${t('Προωθήσεις')}`],
+            ...(suppliesOn ? [['supplies', t('Προμήθειες')]] : []),
             ['hours', t('Ωράριο')],
             ['settings', t('Ρυθμίσεις')],
             ['feedback', 'Feedback'],
@@ -2585,6 +2596,9 @@ export default function DashboardPage() {
               <p className="text-[13px] text-gray-500 mt-1.5 leading-relaxed">{t('Θέλεις προσφορά για το πλυντήριό σου; Μίλα με την ομάδα της Washio και τη στήνουμε μαζί.')}</p>
             </div>
           )}
+          {activeTab === 'supplies' && suppliesOn && location?.id && (
+            <SuppliesPanel locationId={location.id} />
+          )}
           {activeTab === 'promotions' && isAdminUser && location?.id && (
             <PromotionsPanel locationId={location.id} services={bookableServices.map(s => ({ id: s.id, service_name: tn(s.name), price: s.price, is_active: s.is_active, is_range: s.is_range }))} t={t} />
           )}
@@ -3393,6 +3407,7 @@ function NavIcon({ k, size = 19 }: { k: string; size?: number }) {
     case 'calendar': return <svg {...p}><rect x="3" y="5" width="18" height="16" rx="2.5" /><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></svg>
     case 'services': return <svg {...p}><path d="m12 3 9 5-9 5-9-5z" /><path d="m3 13 9 5 9-5" /></svg>
     case 'promotions': return <svg {...p}><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.3" /></svg>
+    case 'supplies': return <svg {...p}><path d="M6 2h12l-1 5H7z" /><path d="M7 7v13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V7" /><path d="M10 12h4" /></svg>
     case 'hours': return <svg {...p}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
     case 'settings': return <svg {...p}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
     case 'feedback': return <svg {...p}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
