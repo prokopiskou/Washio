@@ -15,6 +15,7 @@ import { billingOwnerIds } from '@/lib/location-access'
 //  POST { action:'issue', locationId, month, settlement: 'paid'|'offset', afm? }
 //        → τιμολόγιο ΑΝΕΞΟΦΛΗΤΟ («Επί πιστώσει») + email PDF στο πλυντήριο με το ποσό προς πληρωμή.
 //          settlement='offset' (π.χ. Pit Stop — του χρωστάμε) → εξοφλείται αμέσως με συμψηφισμό.
+//          ΑΥΤΟΜΑΤΑ: αν οι εισπράξεις καρτών του μήνα καλύπτουν προμήθεια + ανεξόφλητα προηγούμενων μηνών → συμψηφισμός όλων, αποδίδουμε τη διαφορά.
 //  POST { action:'pay', locationId, month } → Απόδειξη Είσπραξης έναντι του τιμολογίου (τράπεζα) + email επιβεβαίωσης.
 // Ροή: κάθε αρχή μήνα «Έκδοση» για τον προηγούμενο μήνα (όλα τα πλυντήρια) · «Εξόφληση» όταν έρθουν τα χρήματα.
 export const maxDuration = 60
@@ -43,19 +44,60 @@ function monthRange(month: string) {
   return { from: `${month}-01`, to: `${month}-${String(end).padStart(2, '0')}`, label: `${MONTHS[m - 1]} ${y}`, gen: `${MONTHS_GEN[m - 1]} ${y}` }
 }
 
-/** Προμήθεια μήνα ανά πλυντήριο: άθροισμα platform_fee, χωρίς ακυρώσεις / no-show / κρατήσεις ομάδας. */
-async function commissions(month: string, locationId?: string) {
+/** Κρατήσεις λογαριασμών της ομάδας που είναι ΠΡΑΓΜΑΤΙΚΕΣ (π.χ. πλύσιμο του Προκόπη με κάρτα) → μετράνε κανονικά.
+ *  app_settings 'billing' = { include_refs: ['WS-…'] } */
+async function billableInternalRefs(): Promise<Set<string>> {
+  try {
+    const { data } = await admin.from('app_settings').select('value').eq('key', 'billing').maybeSingle()
+    const v = (data?.value || {}) as { include_refs?: string[] }
+    return new Set((v.include_refs || []).map(String))
+  } catch { return new Set() }
+}
+
+type BRow = { location_id: string; booking_ref: string | null; platform_fee: number | null; total_amount: number | null; stripe_payment_status: string | null; profiles: { email?: string } | null }
+
+/** Κρατήσεις μήνα που μετράνε στην εκκαθάριση: χωρίς ακυρώσεις / no-show / δοκιμές ομάδας. */
+async function billableBookings(month: string, locationId?: string): Promise<BRow[]> {
   const { from, to } = monthRange(month)
   let q = admin.from('bookings')
-    .select('location_id, platform_fee, profiles(email)')
+    .select('location_id, booking_ref, platform_fee, total_amount, stripe_payment_status, profiles(email)')
     .gte('slot_date', from).lte('slot_date', to)
     .not('status', 'in', '(cancelled,no_show)')
+    .limit(10000)
   if (locationId) q = q.eq('location_id', locationId)
-  const { data, error } = await q
+  const [{ data, error }, allow] = await Promise.all([q, billableInternalRefs()])
   if (error) throw new Error(error.message)
+  return ((data || []) as unknown as BRow[]).filter(b => !isInternalEmail(b.profiles?.email) || (!!b.booking_ref && allow.has(b.booking_ref)))
+}
+
+/** Εισπράξεις καρτών μέσω Washio ανά πλυντήριο για τον μήνα (τις χρωστάμε στο πλυντήριο). */
+async function cardCollections(month: string, locationId?: string) {
+  const out = new Map<string, number>()
+  for (const b of await billableBookings(month, locationId)) {
+    if (b.stripe_payment_status !== 'paid') continue
+    out.set(b.location_id, r2((out.get(b.location_id) || 0) + (Number(b.total_amount) || 0)))
+  }
+  return out
+}
+
+/** Ανεξόφλητα τιμολόγια προηγούμενων μηνών του πλυντηρίου (ανά παραστατικό — συνολικά τιμολόγια μετράνε ολόκληρα). */
+async function previousUnpaid(locationId: string, month: string) {
+  const { data } = await admin.from('commission_invoices').select('oxygen_invoice_id, invoice_number, month')
+    .eq('location_id', locationId).lt('month', month).is('paid_at', null).not('oxygen_invoice_id', 'is', null)
+  const out: { invoiceId: string; number: string; month: string; gross: number }[] = []
+  for (const r of (data || []) as { oxygen_invoice_id: string; invoice_number: string | null; month: string }[]) {
+    if (out.some(x => x.invoiceId === r.oxygen_invoice_id)) continue
+    const { data: sib } = await admin.from('commission_invoices').select('gross, paid_at').eq('oxygen_invoice_id', r.oxygen_invoice_id).eq('month', r.month)
+    if ((sib || []).some(x => x.paid_at)) continue
+    out.push({ invoiceId: r.oxygen_invoice_id, number: r.invoice_number || '', month: r.month, gross: r2((sib || []).reduce((a, x) => a + Number(x.gross || 0), 0)) })
+  }
+  return out
+}
+
+/** Προμήθεια μήνα ανά πλυντήριο: άθροισμα platform_fee, χωρίς ακυρώσεις / no-show / κρατήσεις ομάδας. */
+async function commissions(month: string, locationId?: string) {
   const out = new Map<string, { gross: number; count: number }>()
-  for (const b of (data || []) as unknown as { location_id: string; platform_fee: number | null; profiles: { email?: string } | null }[]) {
-    if (isInternalEmail(b.profiles?.email)) continue
+  for (const b of await billableBookings(month, locationId)) {
     // Μόνο κρατήσεις με προμήθεια: οι χειροκίνητες του πλυντηρίου (δικοί του πελάτες) έχουν 0.
     if (!(Number(b.platform_fee) > 0)) continue
     const cur = out.get(b.location_id) || { gross: 0, count: 0 }
@@ -117,6 +159,7 @@ export async function GET(req: NextRequest) {
     // Οικονομικά → στον ιδιοκτήτη αλυσίδας αν υπάρχει (όχι στον υπεύθυνο του καταστήματος).
     const bill = await billingOwnerIds(admin, (locs || []) as { id: string; owner_id: string | null }[])
     const groups = await groupOwnerSet()
+    const cards = await cardCollections(month)
     const rows = await Promise.all((locs || []).map(async l => {
       const s = sums.get(l.id)!
       const i = (inv || []).find(x => x.location_id === l.id)
@@ -129,6 +172,8 @@ export async function GET(req: NextRequest) {
         locationId: l.id, name: String(l.name).trim(), afm: l.afm || '', email,
         bookings: s.count, gross: s.gross, net: r2(s.gross / (1 + VAT)), vat: r2(s.gross - s.gross / (1 + VAT)),
         invoice: i || null,
+        card: cards.get(l.id) || 0,
+        prevUnpaid: r2((await previousUnpaid(l.id, month)).reduce((a, x) => a + x.gross, 0)),
       }
     }))
     rows.sort((a, b) => a.name.localeCompare(b.name, 'el'))
@@ -191,6 +236,47 @@ function nextMonthDue(month: string) {
   return `${DUE_DAY}/${nm}/${ny}`
 }
 
+// ── ΚΑΘΑΡΗ ΕΚΚΑΘΑΡΙΣΗ ─────────────────────────────────────────────────────────────────────────
+// Εισπράξεις καρτών μήνα (τις χρωστάμε) − προμήθεια μήνα − ανεξόφλητα τιμολόγια προηγούμενων μηνών.
+// Αν οι κάρτες καλύπτουν όλο το ποσό → όλα εξοφλούνται με συμψηφισμό και του αποδίδουμε τη διαφορά.
+// Αλλιώς → τίποτα δεν συμψηφίζεται αυτόματα· ποσό προς πληρωμή = σύνολο − κάρτες.
+type Prev = Awaited<ReturnType<typeof previousUnpaid>>
+async function statementFor(locIds: string[], month: string, gross: number) {
+  const cards = await cardCollections(month)
+  const card = r2(locIds.reduce((a, id) => a + (cards.get(id) || 0), 0))
+  const prev: Prev = []
+  for (const id of locIds) for (const p of await previousUnpaid(id, month)) if (!prev.some(x => x.invoiceId === p.invoiceId)) prev.push(p)
+  const prevTotal = r2(prev.reduce((a, x) => a + x.gross, 0))
+  const owed = r2(gross + prevTotal)
+  const offset = card > 0 && card >= owed
+  return { card, prev, prevTotal, owed, offset, payout: offset ? r2(card - owed) : 0, due: offset ? 0 : r2(owed - card) }
+}
+type Stmt = Awaited<ReturnType<typeof statementFor>>
+async function offsetPrevious(prev: Prev, label: string) {
+  for (const p of prev) {
+    const rc = await oxygen.payInvoice(p.invoiceId, { description: `Συμψηφισμός με εισπράξεις καρτών ${label}` })
+    await admin.from('commission_invoices').update({ status: 'paid', paid_at: new Date().toISOString(), oxygen_receipt_id: String(rc.id), error: null, updated_at: new Date().toISOString() })
+      .eq('oxygen_invoice_id', p.invoiceId).eq('month', p.month)
+  }
+}
+function monthLabel(m: string) { try { return monthRange(m).label } catch { return m } }
+function statementHtml(st: Stmt, gross: number, label: string, month: string) {
+  const row = (l: string, v: string, b = false) => `<tr><td style="padding:6px 0;${b ? 'font-weight:700;border-top:1px solid #E5E7EB;' : 'color:#6B7280;'}">${l}</td><td style="text-align:right;${b ? 'font-weight:700;border-top:1px solid #E5E7EB;' : ''}">${v}</td></tr>`
+  const prevRows = st.prev.map(p => row(`− Ανεξόφλητο τιμολόγιο ${esc(monthLabel(p.month))}${p.number ? ' (' + esc(p.number) + ')' : ''}`, '−' + eur(p.gross))).join('')
+  const body = `<h3 style="margin:18px 0 6px;font-size:16px;">Εκκαθάριση ${esc(label)}</h3>
+    <table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin:0 0 12px;">
+      ${row('Πληρωμές με κάρτα μέσω Washio (σας ανήκουν)', eur(st.card))}
+      ${row(`− Προμήθεια ${esc(label)} (συνημμένο τιμολόγιο)`, '−' + eur(gross))}
+      ${prevRows}
+      ${st.offset ? row('Σας αποδίδουμε', eur(st.payout), true) : row('Υπόλοιπο προς πληρωμή', eur(st.due), true)}
+    </table>`
+  const note = st.offset
+    ? `<p style="margin:0;font-size:14px;color:#047857;font-weight:600;">✓ ${st.prev.length ? 'Τα τιμολόγια εξοφλούνται' : 'Το τιμολόγιο εξοφλείται'} με συμψηφισμό. ${st.payout > 0 ? `Θα σας μεταφέρουμε <b>${eur(st.payout)}</b> στον λογαριασμό σας.` : ''}</p>`
+    : `<p style="margin:0;font-size:14px;color:#B45309;font-weight:600;">Ποσό προς πληρωμή: ${eur(st.due)} έως ${nextMonthDue(month)}.</p>
+       <p style="margin:6px 0 0;font-size:13px;color:#6B7280;">Ο τρόπος πληρωμής είναι όπως στο email εκκαθάρισης.</p>`
+  return body + note
+}
+
 // ── ΣΥΝΟΛΙΚΟ ΤΙΜΟΛΟΓΙΟ ΑΛΥΣΙΔΑΣ ───────────────────────────────────────────────────────────────
 // Ένας ιδιοκτήτης, ΕΝΑ ΑΦΜ, πολλά πλυντήρια → ΕΝΑ παραστατικό με μία γραμμή ανά πλυντήριο.
 // Στη βάση μένει μία γραμμή commission_invoices ανά πλυντήριο (όπως πάντα), όλες με το ίδιο
@@ -201,7 +287,6 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
   let range: ReturnType<typeof monthRange>
   try { range = monthRange(month) } catch { return NextResponse.json({ error: 'Λάθος μήνας' }, { status: 400 }) }
   if (range.to >= athensToday()) return NextResponse.json({ error: 'Ο μήνας δεν έχει τελειώσει ακόμα' }, { status: 400 })
-  const settlement = body.settlement === 'offset' ? 'offset' : 'paid'
 
   // Πλυντήρια της αλυσίδας με προμήθεια αυτόν τον μήνα.
   const sums = await commissions(month)
@@ -237,6 +322,8 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
   })
   const tot = { count: lines.reduce((a, x) => a + x.count, 0), gross: r2(lines.reduce((a, x) => a + x.gross, 0)), net: r2(lines.reduce((a, x) => a + x.net, 0)), vat: r2(lines.reduce((a, x) => a + x.vat, 0)) }
   const owner = await ownerContact(groupId)
+  const st = await statementFor(lines.map(x => x.id), month, tot.gross)
+  const settlement = st.offset ? 'offset' : 'paid'   // αυτόματα: κάρτες ≥ οφειλή → συμψηφισμός
 
   // Κλείδωμα: μία γραμμή ανά πλυντήριο, pending.
   const now = new Date().toISOString()
@@ -284,6 +371,7 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
       const rc = await oxygen.payInvoice(invoiceId, { description: `Συμψηφισμός προμήθειας Washio ${range.label} με εισπράξεις καρτών` })
       await setAll({ status: 'issued', paid_at: new Date().toISOString(), oxygen_receipt_id: String(rc.id) })
       paidNow = true
+      if (st.offset) await offsetPrevious(st.prev, range.label)
     }
     if (!owner.email) throw new Error('Το τιμολόγιο εκδόθηκε, αλλά δεν βρέθηκε email ιδιοκτήτη')
     const pdf = await oxygen.invoicePdf(invoiceId)
@@ -300,12 +388,12 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
       subject: `Τιμολόγιο προμήθειας Washio · ${range.label} · ${lines.length} πλυντήρια`,
       html: mailShell(`<h2 style="margin:0 0 12px;font-size:20px;">Τιμολόγιο προμήθειας · ${esc(range.label)}</h2>
         <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Καλησπέρα,<br>σας επισυνάπτουμε το συνολικό τιμολόγιο παροχής υπηρεσιών για την προμήθεια των κρατήσεων μέσω Washio στα πλυντήριά σας.</p>
-        ${perLoc}${amountsTable(tot.count, tot.net, tot.vat, tot.gross)}${status}`),
+        ${perLoc}${amountsTable(tot.count, tot.net, tot.vat, tot.gross)}${st.card > 0 || st.prev.length ? statementHtml(st, tot.gross, range.label, month) : status}`),
       attachments: [{ filename: `Washio_Τιμολόγιο_${month}_συνολικό.pdf`, content: pdf.toString('base64') }],
     })
     if (mailErr) throw new Error('Email: ' + mailErr.message)
     await setAll({ status: paidNow ? 'paid' : 'emailed', emailed_to: owner.email, error: null })
-    return NextResponse.json({ ok: true, invoiceId, number, gross: tot.gross, net: tot.net, vat: tot.vat, locations: lines.length, paid: paidNow, emailedTo: owner.email })
+    return NextResponse.json({ ok: true, invoiceId, number, gross: tot.gross, net: tot.net, vat: tot.vat, locations: lines.length, paid: paidNow, emailedTo: owner.email, statement: st })
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Σφάλμα'
     await setAll({ status: invoiceId ? 'issued' : 'failed', error: msg })
@@ -369,7 +457,6 @@ export async function POST(req: NextRequest) {
     const billTo = (await billingOwnerIds(admin, [{ id: loc.id, owner_id: loc.owner_id }])).get(loc.id)
     if (billTo && (await groupOwnerSet()).has(billTo)) return NextResponse.json({ error: 'Ανήκει σε αλυσίδα — εκδίδεται με το συνολικό τιμολόγιο του ιδιοκτήτη' }, { status: 409 })
   }
-  const settlement = body.settlement === 'offset' ? 'offset' : 'paid'
   const afm = String(body.afm || loc.afm || '').replace(/\D/g, '')
   if (afm.length !== 9) return NextResponse.json({ error: 'Λείπει ή είναι λάθος το ΑΦΜ του πλυντηρίου' }, { status: 422 })
   if (afm !== (loc.afm || '')) await admin.from('locations').update({ afm }).eq('id', loc.id)
@@ -377,6 +464,8 @@ export async function POST(req: NextRequest) {
   const s = (await commissions(month, loc.id)).get(loc.id)
   if (!s || s.gross <= 0) return NextResponse.json({ error: 'Δεν υπάρχει προμήθεια για αυτόν τον μήνα' }, { status: 400 })
   const gross = s.gross, net = r2(gross / (1 + VAT)), vat = r2(gross - net)
+  const st = await statementFor([loc.id], month, gross)
+  const settlement = st.offset ? 'offset' : 'paid'   // αυτόματα: κάρτες ≥ οφειλή → συμψηφισμός
 
   if (existing?.status === 'emailed' || existing?.status === 'paid') {
     return NextResponse.json({ error: `Έχει ήδη εκδοθεί (${existing.invoice_number || existing.oxygen_invoice_id})` }, { status: 409 })
@@ -440,6 +529,7 @@ export async function POST(req: NextRequest) {
       const rc = await oxygen.payInvoice(invoiceId, { description: `Συμψηφισμός προμήθειας Washio ${range.label} με εισπράξεις καρτών` })
       await admin.from('commission_invoices').update({ status: 'issued', paid_at: new Date().toISOString(), oxygen_receipt_id: String(rc.id), updated_at: new Date().toISOString() }).eq('id', rowId!)
       paidNow = true
+      if (st.offset) await offsetPrevious(st.prev, range.label)
     }
 
     if (!owner.email) throw new Error('Το τιμολόγιο εκδόθηκε, αλλά δεν βρέθηκε email ιδιοκτήτη')
@@ -453,12 +543,12 @@ export async function POST(req: NextRequest) {
       subject: `Τιμολόγιο προμήθειας Washio · ${range.label} · ${name}`,
       html: mailShell(`<h2 style="margin:0 0 12px;font-size:20px;">Τιμολόγιο προμήθειας · ${esc(range.label)}</h2>
         <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Καλησπέρα,<br>σας επισυνάπτουμε το τιμολόγιο παροχής υπηρεσιών για την προμήθεια των κρατήσεων μέσω Washio στο <b>${esc(name)}</b>.</p>
-        ${amountsTable(s.count, net, vat, gross)}${status}`),
+        ${amountsTable(s.count, net, vat, gross)}${st.card > 0 || st.prev.length ? statementHtml(st, gross, range.label, month) : status}`),
       attachments: [{ filename: `Washio_Τιμολόγιο_${month}_${name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`, content: pdf.toString('base64') }],
     })
     if (mailErr) throw new Error('Email: ' + mailErr.message)
     await admin.from('commission_invoices').update({ status: paidNow ? 'paid' : 'emailed', emailed_to: owner.email, error: null, updated_at: new Date().toISOString() }).eq('id', rowId!)
-    return NextResponse.json({ ok: true, invoiceId, number, gross, net, vat, paid: paidNow, emailedTo: owner.email })
+    return NextResponse.json({ ok: true, invoiceId, number, gross, net, vat, paid: paidNow, emailedTo: owner.email, statement: st })
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Σφάλμα'
     await admin.from('commission_invoices').update({ status: invoiceId ? 'issued' : 'failed', error: msg, updated_at: new Date().toISOString() }).eq('id', rowId!)
