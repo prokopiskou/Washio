@@ -109,6 +109,8 @@ async function commissions(month: string, locationId?: string) {
   for (const b of await billableBookings(month, locationId)) {
     // Μόνο κρατήσεις με προμήθεια: οι χειροκίνητες του πλυντηρίου (δικοί του πελάτες) έχουν 0.
     if (!(Number(b.platform_fee) > 0)) continue
+    // Πλήρης επιστροφή χρημάτων → καμία προμήθεια.
+    if (b.stripe_payment_status === 'refunded') continue
     const cur = out.get(b.location_id) || { gross: 0, count: 0 }
     cur.gross += Number(b.platform_fee) || 0
     cur.count += 1
