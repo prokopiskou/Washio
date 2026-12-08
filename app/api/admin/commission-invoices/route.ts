@@ -80,16 +80,20 @@ async function cardCollections(month: string, locationId?: string) {
   return out
 }
 
-/** Ανεξόφλητα τιμολόγια προηγούμενων μηνών του πλυντηρίου (ανά παραστατικό — συνολικά τιμολόγια μετράνε ολόκληρα). */
+/** Ανεξόφλητα τιμολόγια προηγούμενων μηνών του πλυντηρίου (ανά παραστατικό — κοινά τιμολόγια μετράνε ολόκληρα).
+ *  Ο Οκτώβριος βγήκε χειροκίνητα (timologio ΑΑΔΕ) → χωρίς oxygen_invoice_id· κλειδί = αριθμός παραστατικού. */
 async function previousUnpaid(locationId: string, month: string) {
   const { data } = await admin.from('commission_invoices').select('oxygen_invoice_id, invoice_number, month')
-    .eq('location_id', locationId).lt('month', month).is('paid_at', null).not('oxygen_invoice_id', 'is', null)
-  const out: { invoiceId: string; number: string; month: string; gross: number }[] = []
-  for (const r of (data || []) as { oxygen_invoice_id: string; invoice_number: string | null; month: string }[]) {
-    if (out.some(x => x.invoiceId === r.oxygen_invoice_id)) continue
-    const { data: sib } = await admin.from('commission_invoices').select('gross, paid_at').eq('oxygen_invoice_id', r.oxygen_invoice_id).eq('month', r.month)
+    .eq('location_id', locationId).lt('month', month).is('paid_at', null).in('status', ['issued', 'emailed'])
+  const out: { key: string; invoiceId: string | null; number: string; month: string; gross: number }[] = []
+  for (const r of (data || []) as { oxygen_invoice_id: string | null; invoice_number: string | null; month: string }[]) {
+    const key = r.oxygen_invoice_id ? 'ox:' + r.oxygen_invoice_id : r.invoice_number ? 'no:' + r.month + ':' + r.invoice_number : ''
+    if (!key || out.some(x => x.key === key)) continue
+    let q = admin.from('commission_invoices').select('gross, paid_at').eq('month', r.month)
+    q = r.oxygen_invoice_id ? q.eq('oxygen_invoice_id', r.oxygen_invoice_id) : q.eq('invoice_number', r.invoice_number!)
+    const { data: sib } = await q
     if ((sib || []).some(x => x.paid_at)) continue
-    out.push({ invoiceId: r.oxygen_invoice_id, number: r.invoice_number || '', month: r.month, gross: r2((sib || []).reduce((a, x) => a + Number(x.gross || 0), 0)) })
+    out.push({ key, invoiceId: r.oxygen_invoice_id, number: r.invoice_number || '', month: r.month, gross: r2((sib || []).reduce((a, x) => a + Number(x.gross || 0), 0)) })
   }
   return out
 }
@@ -112,8 +116,20 @@ async function commissions(month: string, locationId?: string) {
 /** Λογαριασμοί που είναι ιδιοκτήτες αλυσίδας (μέλη με role 'group' σε τουλάχιστον ένα πλυντήριο). */
 async function groupOwnerSet(): Promise<Set<string>> {
   try {
-    const { data, error } = await admin.from('location_members').select('user_id').eq('role', 'group').limit(5000)
-    return new Set(error ? [] : (data || []).map(r => r.user_id as string))
+    // Ιδιοκτήτης αλυσίδας = ρόλος 'group' Ή κύριος λογαριασμός σε 2+ πλυντήρια με το ΙΔΙΟ ΑΦΜ (π.χ. Toxic/Nitro/Nikolaoy).
+    const [{ data, error }, { data: locs }] = await Promise.all([
+      admin.from('location_members').select('user_id').eq('role', 'group').limit(5000),
+      admin.from('locations').select('owner_id, afm').not('owner_id', 'is', null).limit(5000),
+    ])
+    const set = new Set(error ? [] : (data || []).map(r => r.user_id as string))
+    const byOwner = new Map<string, Set<string>>(); const cnt = new Map<string, number>()
+    for (const l of (locs || []) as { owner_id: string; afm: string | null }[]) {
+      const a = String(l.afm || '').replace(/\D/g, ''); if (a.length !== 9) continue
+      cnt.set(l.owner_id, (cnt.get(l.owner_id) || 0) + 1)
+      byOwner.set(l.owner_id, (byOwner.get(l.owner_id) || new Set()).add(a))
+    }
+    for (const [o, n] of cnt) if (n >= 2 && byOwner.get(o)!.size === 1) set.add(o)
+    return set
   } catch { return new Set() }
 }
 
@@ -245,7 +261,7 @@ async function statementFor(locIds: string[], month: string, gross: number) {
   const cards = await cardCollections(month)
   const card = r2(locIds.reduce((a, id) => a + (cards.get(id) || 0), 0))
   const prev: Prev = []
-  for (const id of locIds) for (const p of await previousUnpaid(id, month)) if (!prev.some(x => x.invoiceId === p.invoiceId)) prev.push(p)
+  for (const id of locIds) for (const p of await previousUnpaid(id, month)) if (!prev.some(x => x.key === p.key)) prev.push(p)
   const prevTotal = r2(prev.reduce((a, x) => a + x.gross, 0))
   const owed = r2(gross + prevTotal)
   const offset = card > 0 && card >= owed
@@ -254,9 +270,11 @@ async function statementFor(locIds: string[], month: string, gross: number) {
 type Stmt = Awaited<ReturnType<typeof statementFor>>
 async function offsetPrevious(prev: Prev, label: string) {
   for (const p of prev) {
-    const rc = await oxygen.payInvoice(p.invoiceId, { description: `Συμψηφισμός με εισπράξεις καρτών ${label}` })
-    await admin.from('commission_invoices').update({ status: 'paid', paid_at: new Date().toISOString(), oxygen_receipt_id: String(rc.id), error: null, updated_at: new Date().toISOString() })
-      .eq('oxygen_invoice_id', p.invoiceId).eq('month', p.month)
+    // Oxygen → απόδειξη είσπραξης. Χειροκίνητο (ΑΑΔΕ) → μόνο σημείωση εξόφλησης εδώ.
+    const rc = p.invoiceId ? await oxygen.payInvoice(p.invoiceId, { description: `Συμψηφισμός με εισπράξεις καρτών ${label}` }) : null
+    let q = admin.from('commission_invoices').update({ status: 'paid', paid_at: new Date().toISOString(), oxygen_receipt_id: rc ? String(rc.id) : null, error: null, updated_at: new Date().toISOString() }).eq('month', p.month)
+    q = p.invoiceId ? q.eq('oxygen_invoice_id', p.invoiceId) : q.eq('invoice_number', p.number)
+    await q
   }
 }
 function monthLabel(m: string) { try { return monthRange(m).label } catch { return m } }
