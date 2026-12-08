@@ -442,6 +442,11 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Μόνο για admin' }, { status: 403 })
   const body = await req.json().catch(() => ({})) as { action?: string; locationId?: string; month?: string; settlement?: string; afm?: string; groupId?: string; force?: boolean }
   const { locationId, month = '' } = body
+  // Τα τιμολόγια προμήθειας εκδίδονται ΧΕΙΡΟΚΙΝΗΤΑ από το timologio της ΑΑΔΕ (όχι Oxygen — εκεί είναι η WithinSuccess).
+  // Η αυτόματη έκδοση μένει κλειστή εκτός αν οριστεί ρητά COMMISSION_INVOICE_PROVIDER=oxygen.
+  if ((body.action === 'issue' || body.action === 'issue-group' || body.action === 'pay') && process.env.COMMISSION_INVOICE_PROVIDER !== 'oxygen') {
+    return NextResponse.json({ error: 'Η έκδοση γίνεται από timologio ΑΑΔΕ — χρησιμοποίησε τα προσχέδια (?draft=1)' }, { status: 409 })
+  }
   if (body.action === 'issue-group') return issueGroup(user.email || '', body)
   const action = body.action === 'pay' ? 'pay' : 'issue'
   if (!locationId) return NextResponse.json({ error: 'Λείπει πλυντήριο' }, { status: 400 })
