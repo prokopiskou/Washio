@@ -272,7 +272,17 @@ async function statementFor(locIds: string[], month: string, gross: number) {
   const prevTotal = r2(prev.reduce((a, x) => a + x.gross, 0))
   const owed = r2(gross + prevTotal)
   const offset = card > 0 && card >= owed
-  return { card, prev, prevTotal, owed, offset, payout: offset ? r2(card - owed) : 0, due: offset ? 0 : r2(owed - card) }
+  return { card, prev, prevTotal, owed, offset, payout: offset ? r2(card - owed) : 0, due: offset ? 0 : r2(owed - card), hasIban: await ibanOnFile(locIds) }
+}
+/** Έχουμε IBAN για απόδοση; (locations.iban ή IBAN από την εγγραφή συνεργάτη) */
+async function ibanOnFile(locIds: string[]) {
+  const ok = (v: unknown) => String(v || '').replace(/\s/g, '').length >= 15
+  const { data: l } = await admin.from('locations').select('iban').in('id', locIds)
+  if ((l || []).some(x => ok(x.iban))) return true
+  try {
+    const { data: o } = await admin.from('partner_onboarding').select('iban').in('notes', locIds)
+    return (o || []).some(x => ok(x.iban))
+  } catch { return false }
 }
 type Stmt = Awaited<ReturnType<typeof statementFor>>
 async function offsetPrevious(prev: Prev, label: string) {
@@ -296,7 +306,8 @@ function statementHtml(st: Stmt, gross: number, label: string, month: string) {
       ${st.offset ? row('Σας αποδίδουμε', eur(st.payout), true) : row('Υπόλοιπο προς πληρωμή', eur(st.due), true)}
     </table>`
   const note = st.offset
-    ? `<p style="margin:0;font-size:14px;color:#047857;font-weight:600;">✓ ${st.prev.length ? 'Τα τιμολόγια εξοφλούνται' : 'Το τιμολόγιο εξοφλείται'} με συμψηφισμό. ${st.payout > 0 ? `Θα σας μεταφέρουμε <b>${eur(st.payout)}</b> στον λογαριασμό σας.` : ''}</p>`
+    ? `<p style="margin:0;font-size:14px;color:#047857;font-weight:600;">✓ ${st.prev.length ? 'Τα τιμολόγια εξοφλούνται' : 'Το τιμολόγιο εξοφλείται'} με συμψηφισμό. ${st.payout > 0 ? `Θα σας μεταφέρουμε <b>${eur(st.payout)}</b> στον λογαριασμό σας.` : ''}</p>${st.payout > 0 && !st.hasIban
+      ? `<p style="margin:10px 0 0;padding:12px;background:#FFF7ED;border-radius:8px;font-size:14px;color:#9A3412;"><b>Χρειαζόμαστε τον λογαριασμό σας:</b> απαντήστε σε αυτό το email με το <b>IBAN</b> και το <b>όνομα του δικαιούχου</b> του λογαριασμού, για να σας μεταφέρουμε το ποσό.</p>` : ''}`
     : `<p style="margin:0;font-size:14px;color:#B45309;font-weight:600;">Ποσό προς πληρωμή: ${eur(st.due)} έως ${nextMonthDue(month)}.</p>
        <p style="margin:6px 0 0;font-size:13px;color:#6B7280;">Ο τρόπος πληρωμής είναι όπως στο email εκκαθάρισης.</p>`
   return body + note
