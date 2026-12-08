@@ -306,7 +306,7 @@ function statementHtml(st: Stmt, gross: number, label: string, month: string) {
       ${st.offset ? row('Σας αποδίδουμε', eur(st.payout), true) : row('Υπόλοιπο προς πληρωμή', eur(st.due), true)}
     </table>`
   const note = st.offset
-    ? `<p style="margin:0;font-size:14px;color:#047857;font-weight:600;">✓ ${st.prev.length ? 'Τα τιμολόγια εξοφλούνται' : 'Το τιμολόγιο εξοφλείται'} με συμψηφισμό. ${st.payout > 0 ? `Θα σας μεταφέρουμε <b>${eur(st.payout)}</b> στον λογαριασμό σας.` : ''}</p>${st.payout > 0 && !st.hasIban
+    ? `<p style="margin:0;font-size:14px;color:#047857;font-weight:600;">✓ ${st.prev.length ? 'Τα τιμολόγια εξοφλούνται' : 'Το τιμολόγιο εξοφλείται'} με συμψηφισμό. ${st.payout > 0 ? `Θα σας μεταφέρουμε <b>${eur(st.payout)}</b> — τις επόμενες ημέρες θα δείτε την αποστολή στον λογαριασμό σας.` : ''}</p>${st.payout > 0 && !st.hasIban
       ? `<p style="margin:10px 0 0;padding:12px;background:#FFF7ED;border-radius:8px;font-size:14px;color:#9A3412;"><b>Χρειαζόμαστε τον λογαριασμό σας:</b> απαντήστε σε αυτό το email με το <b>IBAN</b> και το <b>όνομα του δικαιούχου</b> του λογαριασμού, για να σας μεταφέρουμε το ποσό.</p>` : ''}`
     : `<p style="margin:0;font-size:14px;color:#B45309;font-weight:600;">Ποσό προς πληρωμή: ${eur(st.due)} έως ${nextMonthDue(month)}.</p>
        <p style="margin:6px 0 0;font-size:13px;color:#6B7280;">Ο τρόπος πληρωμής είναι όπως στο email εκκαθάρισης.</p>`
