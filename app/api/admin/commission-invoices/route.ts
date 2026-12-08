@@ -43,23 +43,19 @@ function monthRange(month: string) {
   return { from: `${month}-01`, to: `${month}-${String(end).padStart(2, '0')}`, label: `${MONTHS[m - 1]} ${y}`, gen: `${MONTHS_GEN[m - 1]} ${y}` }
 }
 
-/** Προμήθεια μήνα ανά πλυντήριο: άθροισμα platform_fee ΜΟΝΟ από ΟΛΟΚΛΗΡΩΜΕΝΕΣ κρατήσεις
- *  (σκαναρισμένες στο πλυντήριο ή status 'completed') — χωρίς ακυρώσεις / no-show / κρατήσεις ομάδας. */
+/** Προμήθεια μήνα ανά πλυντήριο: άθροισμα platform_fee, χωρίς ακυρώσεις / no-show / κρατήσεις ομάδας. */
 async function commissions(month: string, locationId?: string) {
   const { from, to } = monthRange(month)
   let q = admin.from('bookings')
-    .select('location_id, platform_fee, status, checked_in_at, profiles(email)')
+    .select('location_id, platform_fee, profiles(email)')
     .gte('slot_date', from).lte('slot_date', to)
     .not('status', 'in', '(cancelled,no_show)')
-    .limit(10000)
   if (locationId) q = q.eq('location_id', locationId)
   const { data, error } = await q
   if (error) throw new Error(error.message)
   const out = new Map<string, { gross: number; count: number }>()
-  for (const b of (data || []) as unknown as { location_id: string; platform_fee: number | null; status: string; checked_in_at: string | null; profiles: { email?: string } | null }[]) {
+  for (const b of (data || []) as unknown as { location_id: string; platform_fee: number | null; profiles: { email?: string } | null }[]) {
     if (isInternalEmail(b.profiles?.email)) continue
-    // Τιμολογούμε μόνο ό,τι ολοκληρώθηκε (όχι επιβεβαιωμένες που δεν σκαναρίστηκαν ποτέ).
-    if (!b.checked_in_at && b.status !== 'completed') continue
     // Μόνο κρατήσεις με προμήθεια: οι χειροκίνητες του πλυντηρίου (δικοί του πελάτες) έχουν 0.
     if (!(Number(b.platform_fee) > 0)) continue
     const cur = out.get(b.location_id) || { gross: 0, count: 0 }
