@@ -54,13 +54,13 @@ async function billableInternalRefs(): Promise<Set<string>> {
   } catch { return new Set() }
 }
 
-type BRow = { location_id: string; booking_ref: string | null; platform_fee: number | null; total_amount: number | null; stripe_payment_status: string | null; profiles: { email?: string } | null }
+type BRow = { location_id: string; booking_ref: string | null; platform_fee: number | null; total_amount: number | null; coupon_amount: number | null; refund_amount: number | null; stripe_payment_status: string | null; profiles: { email?: string } | null }
 
 /** Κρατήσεις μήνα που μετράνε στην εκκαθάριση: χωρίς ακυρώσεις / no-show / δοκιμές ομάδας. */
 async function billableBookings(month: string, locationId?: string): Promise<BRow[]> {
   const { from, to } = monthRange(month)
   let q = admin.from('bookings')
-    .select('location_id, booking_ref, platform_fee, total_amount, stripe_payment_status, profiles(email)')
+    .select('location_id, booking_ref, platform_fee, total_amount, coupon_amount, refund_amount, stripe_payment_status, profiles(email)')
     .gte('slot_date', from).lte('slot_date', to)
     .not('status', 'in', '(cancelled,no_show)')
     .limit(10000)
@@ -70,12 +70,17 @@ async function billableBookings(month: string, locationId?: string): Promise<BRo
   return ((data || []) as unknown as BRow[]).filter(b => !isInternalEmail(b.profiles?.email) || (!!b.booking_ref && allow.has(b.booking_ref)))
 }
 
-/** Εισπράξεις καρτών μέσω Washio ανά πλυντήριο για τον μήνα (τις χρωστάμε στο πλυντήριο). */
+/** Εισπράξεις καρτών μέσω Washio ανά πλυντήριο για τον μήνα (τις χρωστάμε στο πλυντήριο).
+ *  ΠΟΣΟ ΠΟΥ ΧΡΕΩΘΗΚΕ ΣΤΗΝ ΚΑΡΤΑ = τιμή − κουπόνι (το κουπόνι το απορροφά το πλυντήριο· ίδιο με admin/Εκκαθαρίσεις).
+ *  Επαληθευμένο 1–1 με το Stripe για τον Νοέμβριο 2026. Μερική επιστροφή → αφαιρείται. */
 async function cardCollections(month: string, locationId?: string) {
   const out = new Map<string, number>()
   for (const b of await billableBookings(month, locationId)) {
-    if (b.stripe_payment_status !== 'paid') continue
-    out.set(b.location_id, r2((out.get(b.location_id) || 0) + (Number(b.total_amount) || 0)))
+    const ps = b.stripe_payment_status
+    if (ps !== 'paid' && ps !== 'partially_refunded') continue
+    const net = Math.max(0, (Number(b.total_amount) || 0) - (Number(b.coupon_amount) || 0))
+    const kept = ps === 'paid' ? net : Math.max(0, net - (Number(b.refund_amount) || 0))
+    out.set(b.location_id, r2((out.get(b.location_id) || 0) + kept))
   }
   return out
 }
