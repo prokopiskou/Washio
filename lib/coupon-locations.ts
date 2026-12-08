@@ -7,6 +7,9 @@
 export const NO_COUPON_LOCATION_IDS = new Set<string>([
   '135fecab-7251-4e0e-b823-91740a833251', // Αύρα carwash (Νέα Φιλαδέλφεια)
   '6b38c318-0eee-494d-a5c3-03ed3d6eb240', // ΤΣΙΤΣΗΣ ΑΝΤΡΕΑΣ
+  '24c5c7ea-0621-4cd6-8a65-b177d4d7f196', // Toxic car wash      ┐ ίδιος ιδιοκτήτης (ΑΦΜ 123702347)
+  'c3ccf745-76e3-4614-9613-ad7f16c043ec', // Nitro wash          │ — χωρίς −3€ από 08/12/2026
+  'a5526715-b8db-4034-97d5-524f073e3c0b', // Nikolaoy car wash   ┘
 ])
 
 export function couponAllowedAt(locationId: string | null | undefined): boolean {
