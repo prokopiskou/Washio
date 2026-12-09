@@ -328,6 +328,8 @@ function MapPageContent() {
     return () => { alive = false }
   }, [])
   const [findingNext, setFindingNext] = useState(false)
+  // «Τώρα» αλλά η ΣΥΓΚΕΚΡΙΜΕΝΗ υπηρεσία (π.χ. βιολογικός 90') δεν χωράει σήμερα → πήγαινε στην πρώτη ελεύθερη μέρα.
+  const [forceNextKey, setForceNextKey] = useState('')
   const nextCacheRef = useRef<Record<string, NextCache>>({})
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
   // Η πρώτη ελεύθερη ώρα μπαίνει αυτόματα· true μόνο αν ο χρήστης πάτησε ο ίδιος ώρα (μέτρηση).
@@ -901,7 +903,8 @@ function MapPageContent() {
 
     // ΜΗ ΔΙΑΘΕΣΙΜΟ (γκρι): βρες την ΠΡΩΤΗ μέρα με ελεύθερη ώρα (έως 14 μέρες)
     // και δείξε κατευθείαν τις ώρες εκείνης της μέρας.
-    if (!selectedLocation.hasAvailability) {
+    const forceNext = forceNextKey !== '' && forceNextKey === `${selectedLocation.id}|${selectedService || ''}`
+    if (!selectedLocation.hasAvailability || forceNext) {
       const from = activeDate
       const to = addDaysYmd(from, 13)
       const locId = selectedLocation.id
@@ -986,6 +989,8 @@ function MapPageContent() {
         } else if (timing === 'now') {
           const next = computedSlots.find(s => s.available)
           if (next) setSelectedSlot(next.time)
+          // Καμία ώρα σήμερα για αυτή την υπηρεσία → βρες την πρώτη ελεύθερη μέρα (όπως στα «μη διαθέσιμα»).
+          else if (selectedService) setForceNextKey(`${selectedLocation.id}|${selectedService}`)
         }
       }
       // 1) ΑΜΕΣΑ από τα δεδομένα που ήδη φόρτωσε ο χάρτης (ίδια μέρα).
@@ -1038,7 +1043,7 @@ function MapPageContent() {
     }
     loadSlots()
     return () => { cancelled = true }
-  }, [selectedLocation, timing, selectedDate, selectedTime, selectedService, locationServices, refreshTick])
+  }, [selectedLocation, timing, selectedDate, selectedTime, selectedService, locationServices, refreshTick, forceNextKey])
 
   const selectLocation = (loc: Location, src: 'map' | 'list' = 'map') => {
     setListExpanded(false)

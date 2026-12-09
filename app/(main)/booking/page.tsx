@@ -92,8 +92,9 @@ const T = {
     plateCouponUsed: 'Αυτή η πινακίδα έχει ήδη πάρει την έκπτωση −3 € του πρώτου πλυσίματος.',
     deviceCouponUsed: 'Η έκπτωση −3 € του πρώτου πλυσίματος έχει ήδη χρησιμοποιηθεί από αυτή τη συσκευή.',
     phoneInvalid: 'Γράψε σωστό κινητό (69x xxx xxxx).',
-    codeTitle: 'Έχεις ήδη λογαριασμό με αυτό το email',
-    codeSub: (e: string) => `Σου στείλαμε κωδικό στο ${e}. Γράψ' τον για να συνδεθείς.`,
+    codeTitle: 'Σου στείλαμε κωδικό στο email σου',
+    codeSub: (e: string) => `Έχεις ήδη λογαριασμό με το ${e}. Γράψε τον 6ψήφιο κωδικό από το email (δες και στα Ανεπιθύμητα) και η κράτηση συνεχίζει.`,
+    codeResend: 'Δεν ήρθε; Ξαναστείλε', codeResent: 'Στάλθηκε ξανά ✓', codeResendIn: (n: number) => `Ξαναστείλε σε ${n}''`, codeChangeEmail: 'Άλλο email',
     codePh: 'Κωδικός από το email', codeVerify: 'Επιβεβαίωση', wrongCode: 'Λάθος κωδικός. Δοκίμασε ξανά.',
   },
   en: {
@@ -139,8 +140,9 @@ const T = {
     plateCouponUsed: 'This plate has already used the −€3 first-wash discount.',
     deviceCouponUsed: 'The −€3 first-wash discount has already been used on this device.',
     phoneInvalid: 'Enter a valid mobile number (69x xxx xxxx, or +country code).',
-    codeTitle: 'You already have an account with this email',
-    codeSub: (e: string) => `We sent a code to ${e}. Enter it to sign in.`,
+    codeTitle: 'We sent a code to your email',
+    codeSub: (e: string) => `You already have an account with ${e}. Enter the 6-digit code from the email (check Spam too) and your booking continues.`,
+    codeResend: "Didn't get it? Resend", codeResent: 'Sent again ✓', codeResendIn: (n: number) => `Resend in ${n}s`, codeChangeEmail: 'Different email',
     codePh: 'Code from your email', codeVerify: 'Verify', wrongCode: 'Wrong code. Please try again.',
   },
 }
@@ -543,6 +545,9 @@ function BookingPageContent() {
   const [otpCode, setOtpCode] = useState('')
   const [otpBusy, setOtpBusy] = useState(false)
   const [otpError, setOtpError] = useState('')
+  const [otpCooldown, setOtpCooldown] = useState(0)   // δευτερόλεπτα μέχρι να επιτραπεί «Ξαναστείλε»
+  const [otpResent, setOtpResent] = useState(false)
+  const otpBoxRef = useRef<HTMLDivElement | null>(null)
   const [emailChecking, setEmailChecking] = useState(false)
   // Το −3€ πρώτου πλυσίματος έχει ήδη δοθεί (ίδιο κινητό / συσκευή / πινακίδα) ή το κινητό δεν
   // είναι ελληνικό κινητό → εκτός σύνοψης ΑΜΕΣΩΣ (ίδιος κανόνας με τον server: lib/coupon-guard).
@@ -1012,6 +1017,23 @@ function BookingPageContent() {
     setOtpCode(''); setOtpError('')
     setOtpStep(true)
     funnel('login_wall', { locationId, meta: { guest_exists: true, on: 'blur' } })
+  }
+
+  // Κωδικός: αντίστροφη μέτρηση για «Ξαναστείλε» (60'' από την αποστολή).
+  useEffect(() => { if (otpStep) { setOtpCooldown(60); setOtpResent(false) } }, [otpStep])
+  useEffect(() => {
+    if (!otpStep || otpCooldown <= 0) return
+    const tm = window.setTimeout(() => setOtpCooldown(c => c - 1), 1000)
+    return () => window.clearTimeout(tm)
+  }, [otpStep, otpCooldown])
+  const handleResendCode = async () => {
+    if (otpCooldown > 0) return
+    setOtpError(''); setOtpCooldown(60)
+    try {
+      await createClient().auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: false } })
+      setOtpResent(true)
+      funnel('login_wall', { locationId, meta: { guest_exists: true, on: 'resend' } })
+    } catch { /* το όριο αποστολής του auth προστατεύει */ }
   }
 
   // Υπάρχων λογαριασμός: κωδικός από το email → σύνδεση → συνεχίζει η κράτηση.
@@ -1576,8 +1598,8 @@ function BookingPageContent() {
 
           {/* Υπάρχων λογαριασμός με αυτό το email → κωδικός εδώ, χωρίς να φύγει από τη σελίδα */}
           {otpStep && (
-            <div className="bg-washio-cyan-light border border-washio-cyan/30 rounded-[16px] px-4 py-3.5">
-              <p className="text-[14px] font-bold text-washio-navy">{t.codeTitle}</p>
+            <div ref={otpBoxRef} className="bg-washio-cyan-light border-2 border-washio-cyan rounded-[16px] px-4 py-4">
+              <p className="text-[16px] font-bold text-washio-navy">✉️ {t.codeTitle}</p>
               <p className="text-[12px] text-gray-600 mt-1 leading-snug">{t.codeSub(email)}</p>
               <input
                 type="text"
@@ -1585,12 +1607,14 @@ function BookingPageContent() {
                 autoComplete="one-time-code"
                 maxLength={8}
                 value={otpCode}
-                onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                onChange={e => { const v = e.target.value.replace(/\D/g, ''); setOtpCode(v); if (v.length === 6) window.setTimeout(() => document.getElementById('ws-otp-verify')?.click(), 0) }}
+                autoFocus
                 placeholder={t.codePh}
-                className="w-full mt-3 bg-white border border-washio-border rounded-[12px] h-[48px] px-4 text-[18px] tracking-[4px] text-center text-gray-900 placeholder-gray-300 placeholder:tracking-normal placeholder:text-[14px] focus:outline-none focus:border-washio-cyan"
+                className="w-full mt-3 bg-white border border-washio-border rounded-[12px] h-[56px] px-4 text-[24px] font-semibold tracking-[8px] text-center text-gray-900 placeholder-gray-300 placeholder:tracking-normal placeholder:text-[14px] focus:outline-none focus:border-washio-cyan"
               />
               {otpError && <p className="text-[12px] text-red-600 mt-1.5">{otpError}</p>}
               <button
+                id="ws-otp-verify"
                 onClick={handleVerifyCode}
                 disabled={otpBusy || otpCode.length < 6}
                 className="w-full h-12 mt-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-40"
@@ -1598,6 +1622,12 @@ function BookingPageContent() {
               >
                 {otpBusy ? t.confirming : t.codeVerify}
               </button>
+              <div className="flex justify-between items-center mt-2.5 text-[13px]">
+                <button type="button" onClick={handleResendCode} disabled={otpCooldown > 0} className="font-semibold text-washio-cyan-dark disabled:text-gray-400">
+                  {otpResent && otpCooldown > 0 ? t.codeResent : otpCooldown > 0 ? t.codeResendIn(otpCooldown) : t.codeResend}
+                </button>
+                <button type="button" onClick={() => { setOtpStep(false); setOtpCode(''); setEmail(''); lastCheckedRef.current = '' }} className="text-gray-500 underline">{t.codeChangeEmail}</button>
+              </div>
             </div>
           )}
 
@@ -1967,7 +1997,7 @@ function BookingPageContent() {
             }}
           >
             {!canProceed ? (
-              <div onClick={() => funnel('checkout_blocked', { locationId, meta: { reason: blockReason, guest: isGuest, phoneLen: phone.replace(/\D/g, '').length, emailOk } })}
+              <div onClick={() => { funnel('checkout_blocked', { locationId, meta: { reason: blockReason, guest: isGuest, phoneLen: phone.replace(/\D/g, '').length, emailOk } }); if (otpStep) otpBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}
                 className="w-full h-14 bg-gray-100 text-gray-400 text-[14px] font-medium rounded-xl flex items-center justify-center">
                 {blockReason}
               </div>
