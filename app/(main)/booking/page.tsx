@@ -1691,7 +1691,7 @@ function BookingPageContent() {
                 <div className="flex justify-between items-center py-3 border-b border-washio-border">
                   <span className="text-[13px] text-gray-500">{translateCatalogName(service.name, locale)}</span>
                   <span className="text-[14px] font-medium text-gray-900">
-                    {rangeFixed && <span className="line-through text-gray-400 mr-1.5 text-[12px]">{rangeMin.toFixed(0)}–{rangeMax.toFixed(0)} €</span>}
+                    {rangeFixed && rangeMin > servicePrice && <span className="line-through text-gray-400 mr-1.5 text-[12px]">{rangeMin.toFixed(0)}–{rangeMax.toFixed(0)} €</span>}
                     {!rangeFixed && listPrice > servicePrice && <span className="line-through text-gray-400 mr-1.5 text-[12px]">{eur2(listPrice)}</span>}
                     {eur2(servicePrice)}{rangeFixed && <span className="ml-1 text-[11px] font-semibold text-washio-cyan-dark">{locale === 'en' ? 'offer' : 'προσφορά'}</span>}
                   </span>

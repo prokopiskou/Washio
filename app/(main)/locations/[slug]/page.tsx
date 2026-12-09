@@ -556,7 +556,7 @@ export default function LocationPage() {
             const dp = ds ? promoFor(ds) : null
             if (!ds || !dp || carChoice) return null
             const [ra, rb] = ds.is_range ? rangeFor(ds) : [0, 0]
-            const was = ds.is_range ? (ra > 0 && rb > ra ? `€${eur(ra)}–${eur(rb)}` : '') : (Number(listPriceFor(ds)) > Number(priceFor(ds)) ? `€${eur(Number(listPriceFor(ds)))}` : '')
+            const was = ds.is_range ? (ra > 0 && rb > ra && ra > (Number(priceFor(ds)) || 0) ? `€${eur(ra)}–${eur(rb)}` : '') : (Number(listPriceFor(ds)) > Number(priceFor(ds)) ? `€${eur(Number(listPriceFor(ds)))}` : '')
             const until = (() => { try { return new Date(dp.ends_on + 'T12:00:00').toLocaleDateString(locale === 'en' ? 'en-GB' : 'el-GR', { weekday: 'long', day: 'numeric', month: 'numeric' }) } catch { return '' } })()
             return (
               <button type="button" onClick={() => { pendingSvcRef.current = ds.id; carPickerRef.current?.open() }}
@@ -651,7 +651,7 @@ export default function LocationPage() {
                   ) : s.is_range && promo ? (
                     <div className="text-right shrink-0">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-red-500 leading-none mb-1">{locale === 'en' ? 'Offer' : 'Προσφορά'}</p>
-                      <p className={`text-[12px] font-medium line-through leading-none ${selected ? 'text-white/50' : 'text-gray-400'}`}>{fullRange(rangeFor(s)[0], rangeFor(s)[1])}</p>
+                      {rangeFor(s)[0] > (Number(priceFor(s)) || 0) && <p className={`text-[12px] font-medium line-through leading-none ${selected ? 'text-white/50' : 'text-gray-400'}`}>{fullRange(rangeFor(s)[0], rangeFor(s)[1])}</p>}
                       <p className={`text-[17px] font-bold tracking-tight mt-0.5 ${selected ? 'text-washio-cyan' : 'text-washio-cyan-dark'}`}>€{eur(Number(priceFor(s)) || 0)} <span className="text-[11px] font-semibold">{locale === 'en' ? 'only' : 'μόνο'}</span></p>
                     </div>
                   ) : disc > 0 ? (

@@ -1844,7 +1844,7 @@ function MapPageContent() {
                       <p className="text-[11px]" style={{ color: '#8A6A0C' }}>{started ? (locale === 'en' ? `until ${Number(ed)} ${MON[Number(em) - 1]}` : `έως ${Number(ed)} ${MON[Number(em) - 1]}`) : (locale === 'en' ? `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}` : `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}`)}</p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[12px] line-through text-gray-400 leading-none">{s.is_range ? rangeStrike(s) : `€${eur(lp)}`}</p>
+                      {(s.is_range ? rangeFor(s)[0] > np : lp > np) && <p className="text-[12px] line-through text-gray-400 leading-none">{s.is_range ? rangeStrike(s) : `€${eur(lp)}`}</p>}
                       <p className="text-[19px] font-bold leading-tight" style={{ color: '#8A6A0C' }}>€{eur(np)}{p.discount_type === 'fixed' && <span className="text-[11px] font-semibold ml-1">{locale === 'en' ? 'only' : 'μόνο'}</span>}</p>
                       <p className="text-[11px] font-semibold text-washio-navy underline">{locale === 'en' ? 'Book' : 'Κλείσε'}</p>
                     </div>
@@ -1883,7 +1883,7 @@ function MapPageContent() {
                         <p className="text-[11px] mt-0.5 font-medium text-washio-cyan-dark">{locale === 'en' ? 'see price' : 'δες τιμή'}</p>
                       ) : s.is_range && promoForSvc(s) ? (
                         <p className="text-xs mt-0.5 font-semibold">
-                          <span className={`line-through mr-1 font-medium ${isSelected ? 'text-white/50' : 'text-gray-400'}`}>{rangeStrike(s)}</span>
+                          {rangeFor(s)[0] > (Number(priceFor(s)) || 0) && <span className={`line-through mr-1 font-medium ${isSelected ? 'text-white/50' : 'text-gray-400'}`}>{rangeStrike(s)}</span>}
                           <span className={isSelected ? 'text-washio-cyan' : 'text-washio-cyan-dark'}>€{eur(Number(priceFor(s)) || 0)} {locale === 'en' ? 'only' : 'μόνο'}</span>
                         </p>
                       ) : disc > 0 ? (
