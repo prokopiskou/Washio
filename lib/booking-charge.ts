@@ -4,6 +4,7 @@
 // Επιστρέφει το «metadata» της πληρωμής: το ίδιο αντικείμενο που διαβάζει το fulfill (lib/fulfill-intent).
 // ============================================================
 import { flattenRange } from '@/lib/range-price'
+import { cardBonusFor } from '@/lib/card-bonus'
 import { activePromotionFor, activeAddonPromotions, applyPromo } from '@/lib/promotions'
 import type { NextRequest } from 'next/server'
 import type { User } from '@supabase/supabase-js'
@@ -110,6 +111,9 @@ export async function prepareBookingCharge<T = undefined>(
   const promo = isRangeSvc ? (promoRow?.discount_type === 'fixed' ? promoRow : null) : promoRow
   if (isRangeSvc && !promo) return { ok: false, error: 'Η υπηρεσία πληρώνεται στο κατάστημα', status: 400 }
   if (promo) amount = applyPromo(amount, promo)
+  // Έκπτωση πληρωμής με κάρτα (lib/card-bonus) — αυτή η συνάρτηση τρέχει ΜΟΝΟ για κάρτα (Stripe/Viva).
+  const cardBonus = cardBonusFor(serviceId)
+  if (cardBonus > 0) amount = Math.max(0, amount - cardBonus)
 
   const servicePrice = amount
   // Πρόσθετα που πλήρωσε ο πελάτης (όνομα + τιμή) — αποθηκεύονται στην κράτηση.

@@ -24,6 +24,7 @@ import { searchCarModels, sizeOfModel, type CarModel } from '@/lib/car-models'
 import { choiceFromModel, addToGarage } from '@/lib/car-choice'
 import { useCouponCredit, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
+import { cardBonusFor } from '@/lib/card-bonus'
 import { flattenRange } from '@/lib/range-price'
 import { couponChannelOk, inNativeApp } from '@/lib/app-coupon'
 import { AppCouponHint } from '@/components/AppCouponHint'
@@ -908,7 +909,10 @@ function BookingPageContent() {
   // Χρέωση κάρτας = (τιμή − κουπόνι) + τέλος υπηρεσίας (μόνο κάρτα). Τα μετρητά
   // πληρώνουν την καθαρή τιμή στο κατάστημα. Το appliedCredit το γυρίζει το
   // create-intent (ισχύει μόνο σε Μέσα-Έξω ≥12€) — 0 μέχρι να απαντήσει.
-  const cardTotal = Math.max(0, total - appliedCredit) + serviceFee
+  // Έκπτωση πληρωμής με κάρτα σε συγκεκριμένες υπηρεσίες (lib/card-bonus): λειτουργεί σαν «αρνητικό τέλος» κάρτας.
+  const cardBonus = cardBonusFor(service?.id)
+  const cardFee = serviceFee - cardBonus
+  const cardTotal = Math.max(0, total - appliedCredit) + cardFee
   // Πρόβλεψη κουπονιού για τη σύνοψη (ίδιοι κανόνες με τον server: ≥12€, έως 3€ — κάρτα ΚΑΙ μετρητά).
   // Washio Club (5ο πλύσιμο στο ίδιο πλυντήριο −3€) έχει προτεραιότητα και ΔΕΝ ξοδεύει το κουπόνι.
   const couponOk = couponAllowedAt(locationId) // lib/coupon-locations
@@ -1105,7 +1109,7 @@ function BookingPageContent() {
       // το ref το προσθέτει ο server ΜΟΝΟ αφού επαληθεύσει την πληρωμή).
       const ret = new URLSearchParams({
         email, date: formattedDate, time: slotTime, service: service.name, plate,
-        total: String(Math.max(0, total - previewCredit) + serviceFee), d: dateStr, dur: String(durMin), lid: String(locationId || ''), v: vehicleType === 'SUV' ? 'suv' : 'car',
+        total: String(Math.max(0, total - previewCredit) + cardFee), d: dateStr, dur: String(durMin), lid: String(locationId || ''), v: vehicleType === 'SUV' ? 'suv' : 'car',
       }).toString()
       try {
         const res = await fetch('/api/payments/viva/order', {
@@ -1719,6 +1723,12 @@ function BookingPageContent() {
                   <p className="text-[12px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 my-2.5 leading-snug">{locale === 'en' ? NO_COUPON_NOTICE.en : NO_COUPON_NOTICE.el}</p>
                 )}
                 {/* Κάρτα: το τέλος υπηρεσίας φαίνεται ξεκάθαρα ΜΕΣΑ στο σύνολο */}
+                {payMethod === 'card' && cardBonus > 0 && (
+                  <div className="flex justify-between items-center py-3 border-b border-washio-border">
+                    <span className="text-[13px] text-green-700 font-medium">{locale === 'en' ? 'Card payment discount' : 'Έκπτωση πληρωμής με κάρτα'}</span>
+                    <span className="text-[14px] font-semibold text-green-700">−{eur2(cardBonus)}</span>
+                  </div>
+                )}
                 {payMethod === 'card' && serviceFee > 0 && (
                   <div className="flex justify-between items-center py-3 border-b border-washio-border">
                     <span className="text-[13px] text-gray-500">{t.serviceFee}</span>
@@ -1727,7 +1737,7 @@ function BookingPageContent() {
                 )}
                 <div className="flex justify-between items-center py-3.5">
                   <span className="text-[15px] font-bold text-washio-navy">{previewCredit > 0 ? t.totalWithCoupon : t.total}</span>
-                  <span className="text-[22px] font-bold tracking-tight text-washio-cyan-dark">{eur2(total - previewCredit + (payMethod === 'card' ? serviceFee : 0))}</span>
+                  <span className="text-[22px] font-bold tracking-tight text-washio-cyan-dark">{eur2(total - previewCredit + (payMethod === 'card' ? cardFee : 0))}</span>
                 </div>
                 {previewCredit > 0 && (
                   <p className="text-[11px] text-gray-400 -mt-2 pb-3 leading-snug">{loyaltyNow ? t.clubNote : t.couponNote(total.toFixed(2))}</p>
@@ -1870,6 +1880,9 @@ function BookingPageContent() {
                       <span className="text-[18px] leading-none">{icon}</span>
                       <p className="text-[14px] font-bold text-washio-navy mt-1.5">{label}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5">{sub}</p>
+                      {key === 'card' && cardBonus > 0 && (
+                        <p className="mt-1.5 text-[12px] font-bold text-green-700"><span className="inline-block px-1.5 py-0.5 rounded-md bg-green-100 mr-1">−{eur2(cardBonus)}</span>{eur2(total - previewCredit + cardFee)}</p>
+                      )}
                       {false && couponPreview > 0 && (
                         key === 'card' ? (
                           <p className="mt-1.5 text-[12px] font-bold text-green-700">
@@ -1986,7 +1999,7 @@ function BookingPageContent() {
                   <>
                     <span>{payMethod === 'venue' ? t.bookPayThere : t.continueCard}</span>
                     <span className="w-px h-4 bg-white/25" />
-                    <span>{eur2(payMethod === "venue" ? total - previewCredit : total - previewCredit + serviceFee)}</span>
+                    <span>{eur2(payMethod === "venue" ? total - previewCredit : total - previewCredit + cardFee)}</span>
                   </>
                 )}
               </button>
