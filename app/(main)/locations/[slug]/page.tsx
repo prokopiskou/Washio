@@ -94,6 +94,7 @@ type Service = {
   price_moto?: number
   price_suv?: number
   duration_minutes: number
+  display_duration_minutes?: number | null  // διάρκεια που δηλώνει το πλυντήριο για τον πελάτη (αλλιώς η πραγματική)
   is_range?: boolean
   price_min?: number | null
   price_max?: number | null
@@ -189,7 +190,7 @@ export default function LocationPage() {
         supabase
           .from('locations')
           .select(`id, name, address, city, photos, capacity, lat, lng,
-            services(id, name, description, price, price_moto, price_suv, duration_minutes, is_active, sort_order, is_range, price_min, price_max, price_min_suv, price_max_suv),
+            services(id, name, description, price, price_moto, price_suv, duration_minutes, display_duration_minutes, is_active, sort_order, is_range, price_min, price_max, price_min_suv, price_max_suv),
             location_hours(day_of_week, is_closed, open_time, close_time, open_time2, close_time2),
             reviews(rating)`)
           .eq('slug', slug)
@@ -642,7 +643,7 @@ export default function LocationPage() {
                     </p>
                     {s.description && (
                       <p className={`text-xs mt-0.5 ${selected ? 'text-white/60' : 'text-gray-500'}`}>
-                        {s.description} · {formatDuration(s.duration_minutes, locale)}
+                        {s.description} · {formatDuration(s.display_duration_minutes && s.display_duration_minutes > 0 ? s.display_duration_minutes : s.duration_minutes, locale)}
                       </p>
                     )}
                   </div>
