@@ -19,7 +19,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ subs: [] })
   const { data } = await admin.from('pack_subscriptions')
     .select('id, status, cancel_at_period_end, current_period_end, price, wash_packs(name, washes), locations(name)')
-    .eq('user_id', user.id).neq('status', 'canceled').order('created_at', { ascending: false })
+    .eq('user_id', user.id).not('status', 'in', '(canceled,incomplete,incomplete_expired)').order('created_at', { ascending: false })
   return NextResponse.json({ subs: data || [] })
 }
 

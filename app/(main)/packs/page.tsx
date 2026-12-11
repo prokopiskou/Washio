@@ -21,7 +21,7 @@ const eur = (n: number) => `${Number(n).toFixed(Number.isInteger(n) ? 0 : 2).rep
 
 // Ίδια φόρμα με το checkout κράτησης: κάρτα (αριθμός · λήξη · CVC) + Apple/Google Pay + αποθηκευμένες,
 // χωρίς Link/όνομα/email/χώρα.
-function PayForm({ clientSecret, email, single, back, onPaying }: { clientSecret: string; email: string; single: boolean; back?: string; onPaying?: () => void }) {
+function PayForm({ clientSecret, email, single, back, sub, onPaying }: { clientSecret: string; email: string; single: boolean; back?: string; sub?: boolean; onPaying?: () => void }) {
   const stripe = useStripe()
   const elements = useElements()
   const [busy, setBusy] = useState(false)
@@ -37,7 +37,7 @@ function PayForm({ clientSecret, email, single, back, onPaying }: { clientSecret
       confirmParams: {
         // Μεμονωμένο: μετά την πληρωμή βγαίνει ΚΑΤΕΥΘΕΙΑΝ το QR (auto=1).
         // Από το checkout ραντεβού (?back=/booking…) → επιστροφή εκεί, το ραντεβού κλείνει «Από πακέτο».
-        return_url: back ? `${window.location.origin}${back}${back.includes('?') ? '&' : '?'}packBought=1` : `${window.location.origin}/profile/packs${single ? '?auto=1' : ''}`,
+        return_url: sub ? `${window.location.origin}/profile/packs?sub=ok` : back ? `${window.location.origin}${back}${back.includes('?') ? '&' : '?'}packBought=1` : `${window.location.origin}/profile/packs${single ? '?auto=1' : ''}`,
         payment_method_data: { billing_details: { name: email || 'Washio', email: email || undefined, address: { country: 'GR' } } },
       },
     })
@@ -97,13 +97,15 @@ function PacksInner() {
     const { data } = await createClient().auth.getUser()
     if (!data.user) { router.push(`/login?redirect=${encodeURIComponent(`/packs?l=${lid}&p=${p.id}`)}`); return }
     funnel('pack_buy_click', { locationId: lid })
-    // Μηνιαία συνδρομή → σελίδα πληρωμής Stripe (επαναλαμβανόμενη χρέωση, ακύρωση όποτε θέλει).
+    // Μηνιαία συνδρομή → ίδια φόρμα κάρτας μέσα στην εφαρμογή (χωρίς σελίδα Stripe / Link).
     if (p.recurring === 'month') {
-      setSubBusy(p.id)
+      setSel(p); setSecret(''); setMethod('card'); setSubBusy(p.id)
       const rs = await fetch('/api/packs/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packId: p.id }) })
       const ds = await rs.json().catch(() => ({}))
-      if (!rs.ok || !ds.url) { setErr(ds.error || 'Σφάλμα'); setSubBusy(''); return }
-      window.location.href = ds.url
+      setSubBusy('')
+      if (!rs.ok || !ds.clientSecret) { setErr(ds.error || 'Σφάλμα'); setSel(null); return }
+      setCsSecret(ds.customerSessionClientSecret || undefined)
+      setSecret(ds.clientSecret)
       return
     }
     setSel(p); setSecret('')
@@ -169,21 +171,21 @@ function PacksInner() {
               <span className="text-[14px] font-semibold text-[#10182A] text-right">{loc?.name || ''}</span>
             </div>
             <div className="flex items-center justify-between py-1.5">
-              <span className="text-[13px] text-gray-500">{sel.washes === 1 ? 'Υπηρεσία' : 'Πακέτο'}</span>
+              <span className="text-[13px] text-gray-500">{sel.recurring === 'month' ? 'Συνδρομή' : sel.washes === 1 ? 'Υπηρεσία' : 'Πακέτο'}</span>
               <span className="text-[14px] font-semibold text-[#10182A] text-right">{sel.name}</span>
             </div>
             <div className="flex items-center justify-between py-1.5">
               <span className="text-[13px] text-gray-500">Πότε</span>
-              <span className="text-[14px] font-semibold text-[#10182A] text-right">{loc && !loc.is_tunnel ? `Με ραντεβού${sel.days ? ` · ${sel.days}` : ''} · ${Math.round(sel.validDays / 30)} μήνες` : 'Όποτε έρθεις · χωρίς ραντεβού'}</span>
+              <span className="text-[14px] font-semibold text-[#10182A] text-right">{sel.recurring === 'month' ? `${sel.washes} πλυσίματα κάθε μήνα · ακύρωση όποτε θες` : loc && !loc.is_tunnel ? `Με ραντεβού${sel.days ? ` · ${sel.days}` : ''} · ${Math.round(sel.validDays / 30)} μήνες` : 'Όποτε έρθεις · χωρίς ραντεβού'}</span>
             </div>
             <div className="mt-1.5 flex items-center justify-between border-t border-gray-100 pt-3">
               <span className="text-[14px] font-semibold text-[#10182A]">Σύνολο</span>
-              <span className="text-[20px] font-bold text-[#10182A]">{eur(sel.price)}</span>
+              <span className="text-[20px] font-bold text-[#10182A]">{eur(sel.price)}{sel.recurring === 'month' && <span className="text-[13px] font-medium text-gray-500">/μήνα</span>}</span>
             </div>
           </div>
 
           {/* Τρόπος πληρωμής: μεμονωμένο → κάρτα ή στο κατάστημα · πακέτο → μόνο κάρτα */}
-          {sel.washes === 1 && (
+          {sel.washes === 1 && sel.recurring !== 'month' && (
             <div className="mt-4 grid grid-cols-2 gap-2">
               {(['card', 'cash'] as const).map(m => (
                 <button key={m} onClick={() => setMethod(m)}
@@ -205,11 +207,11 @@ function PacksInner() {
               </>
             ) : secret ? (
               <Elements key={secret} stripe={stripePromise} options={{
-                mode: 'payment', amount: Math.round(sel.price * 100), currency: 'eur', paymentMethodTypes: ['card'], locale: 'el',
+                mode: sel.recurring === 'month' ? 'subscription' : 'payment', amount: Math.round(sel.price * 100), currency: 'eur', paymentMethodTypes: ['card'], locale: 'el',
                 ...(csSecret ? { customerSessionClientSecret: csSecret } : {}),
                 appearance: { theme: 'stripe', variables: { colorPrimary: '#078EAD', colorText: '#10182A', borderRadius: '12px', fontSizeBase: '16px' } },
               }}>
-                <PayForm clientSecret={secret} email={email} single={sel.washes === 1} back={back} />
+                <PayForm clientSecret={secret} email={email} single={sel.washes === 1 && sel.recurring !== 'month'} back={sel.recurring === 'month' ? undefined : back} sub={sel.recurring === 'month'} />
               </Elements>
             ) : (
               <div className="h-[150px] rounded-2xl bg-gray-50 animate-pulse" />
@@ -246,7 +248,7 @@ function PacksInner() {
               </div>
               <p className="mt-1 text-[13px] text-gray-500">
                 {p.recurring === 'month'
-                  ? <>{p.washes} πλυσίματα κάθε μήνα · {eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''} · ακύρωση όποτε θες{subBusy === p.id ? ' · άνοιγμα πληρωμής…' : ''}</>
+                  ? <>{p.washes} πλυσίματα κάθε μήνα · {eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''} · ακύρωση όποτε θες</>
                   : p.washes === 1
                   ? `1 πλύσιμο · όποτε θες · ισχύει για ${Math.max(1, Math.round(p.validDays / 30))} ${Math.round(p.validDays / 30) > 1 ? 'μήνες' : 'μήνα'}`
                   : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''}{p.days ? ` · ${p.days}` : ''} · ισχύει για {Math.round(p.validDays / 30)} μήνες</>}
