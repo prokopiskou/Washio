@@ -128,7 +128,7 @@ function Inner() {
               <p className="mt-1 text-[19px] font-bold text-[#10182A] leading-tight">{pv.serviceName}{pv.vehicleClass === 'suv' ? ' · SUV' : ''}</p>
               <p className="mt-0.5 text-[14px] text-gray-500">{pv.location}</p>
               <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3">
-                <span className="text-[13px] text-gray-500">Ισχύει 6 μήνες</span>
+                <span className="text-[13px] text-gray-500">Ισχύει 2 μήνες</span>
                 <span className="text-[22px] font-bold text-[#10182A]">{eur(pv.price)}</span>
               </div>
               {(recipientName || message) && (

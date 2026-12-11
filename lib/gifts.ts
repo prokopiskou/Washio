@@ -6,7 +6,7 @@ import { escapeHtml } from '@/lib/escape-html'
 import { sendSms, smsText } from '@/lib/sms'
 import { firstNameVocative } from '@/lib/greek-name'
 
-export const GIFT_VALID_DAYS = 183
+export const GIFT_VALID_DAYS = 61 // 2 μήνες
 export const GIFT_MSG_MAX = 300
 const SITE = 'https://www.washio.gr'
 

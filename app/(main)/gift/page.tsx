@@ -49,7 +49,7 @@ export default function GiftHome() {
         style={{ background: 'linear-gradient(135deg, #C62828 0%, #8E1B1B 100%)', boxShadow: '0 10px 22px rgba(142,27,27,0.35)' }}>
         🎁 Διάλεξε πλυντήριο
       </button>
-      <p className="mt-3 text-center text-[12px] text-gray-400">Το δώρο ισχύει 6 μήνες · πληρωμή με κάρτα</p>
+      <p className="mt-3 text-center text-[12px] text-gray-400">Το δώρο ισχύει 2 μήνες · πληρωμή με κάρτα</p>
     </div>
   )
 }
