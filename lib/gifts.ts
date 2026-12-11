@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import { escapeHtml } from '@/lib/escape-html'
 import { sendSms, smsText } from '@/lib/sms'
+import { firstNameVocative } from '@/lib/greek-name'
 
 export const GIFT_VALID_DAYS = 183
 export const GIFT_MSG_MAX = 300
@@ -116,9 +117,9 @@ export async function notifyGift(admin: SupabaseClient, gift: GiftRow) {
     if (to) {
       await resend.emails.send({
         from: 'Washio <noreply@washio.gr>', to: [to], replyTo: 'support@washio.gr',
-        subject: `Το δώρο σου για ${gift.recipient_name} στάλθηκε 🎁`,
+        subject: `Το δώρο σου στάλθηκε 🎁 (για: ${gift.recipient_name})`,
         html: shell(`<h2 style="margin:0 0 10px;font-size:22px;color:#10182A;">Το δώρο σου στάλθηκε 🎄</h2>
-          <p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#334155;">Στείλαμε στον/στην <b>${escapeHtml(gift.recipient_name)}</b> ${gift.recipient_phone ? 'SMS' : ''}${gift.recipient_phone && gift.recipient_email ? ' και ' : ''}${gift.recipient_email ? 'email' : ''} με το δώρο σου:</p>
+          <p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#334155;">Για: <b>${escapeHtml(gift.recipient_name)}</b>. Στείλαμε ${gift.recipient_phone ? 'SMS' : ''}${gift.recipient_phone && gift.recipient_email ? ' και ' : ''}${gift.recipient_email ? 'email' : ''} με το δώρο σου:</p>
           ${summaryTable(gift, loc)}
           <p style="margin:14px 0 0;font-size:13px;color:#64748B;">Αν δεν το βρει, στείλ' του εσύ αυτό το link: <a href="${url}" style="color:#078EAD;">${url}</a></p>`),
       }).catch(() => {})
@@ -155,7 +156,7 @@ export function giftEmailHtml(gift: GiftRow, loc: { name: string; address: strin
     </div>
     <div style="height:14px;background:#D4AF37;"></div>
     <div style="background:#FFFFFF;border-radius:0 0 22px 22px;padding:24px 22px;">
-      <p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#334155;">Γεια σου ${escapeHtml(gift.recipient_name)}! Το πλύσιμο είναι ήδη πληρωμένο. Πάτα το κουμπί, κλείσε ώρα όποια μέρα θες και στο πλυντήριο δεν πληρώνεις τίποτα.</p>
+      <p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#334155;">Γεια σου ${escapeHtml(firstNameVocative(gift.recipient_name) || gift.recipient_name)}! Το πλύσιμο είναι ήδη πληρωμένο. Πάτα το κουμπί, κλείσε ώρα όποια μέρα θες και στο πλυντήριο δεν πληρώνεις τίποτα.</p>
       ${summaryTable(gift, loc)}
       ${msg}
       <a href="${url}" style="display:block;margin:22px 0 0;padding:16px;border-radius:14px;background:#B91C1C;color:#FFFFFF;text-align:center;font-size:16px;font-weight:700;text-decoration:none;">Άνοιξε το δώρο σου →</a>
@@ -171,7 +172,7 @@ export async function giftPublic(admin: SupabaseClient, code: string) {
   if (!g || g.status === 'pending' || g.status === 'refunded') return null
   const loc = await locInfo(admin, g.location_id)
   return {
-    code: g.code, senderName: g.sender_name, recipientName: g.recipient_name, message: g.message || '',
+    code: g.code, senderName: g.sender_name, recipientName: g.recipient_name, recipientVocative: firstNameVocative(g.recipient_name) || g.recipient_name, message: g.message || '',
     serviceName: g.service_name, vehicleClass: g.vehicle_class, location: loc.name, address: loc.address, slug: loc.slug,
     locationId: g.location_id, expiresAt: g.expires_at, claimed: g.status === 'claimed', claimedBy: g.claimed_by, senderId: g.sender_user_id,
   }

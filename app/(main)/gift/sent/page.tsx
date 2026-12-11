@@ -46,7 +46,8 @@ function Inner() {
           {!st ? <p className="text-[15px] text-gray-500">Φόρτωση…</p> : ok ? (
             <>
               <p className="text-[12px] font-bold tracking-[1.4px] uppercase text-[#B91C1C]">Έτοιμο 🎄</p>
-              <h1 className="mt-1 text-[22px] font-bold text-[#10182A] leading-tight">Το δώρο σου στάλθηκε στον/στην {st.recipientName}</h1>
+              <h1 className="mt-1 text-[22px] font-bold text-[#10182A] leading-tight">Το δώρο σου στάλθηκε 🎁</h1>
+              <p className="mt-1 text-[14px] font-semibold text-[#10182A]">Για: {st.recipientName}</p>
               <p className="mt-2 text-[14px] text-gray-600 leading-snug">
                 {st.serviceName} στο {st.location}. Του στείλαμε {st.hasPhone ? 'SMS' : ''}{st.hasPhone && st.hasEmail ? ' και ' : ''}{st.hasEmail ? 'email' : ''} με το δώρο.
               </p>

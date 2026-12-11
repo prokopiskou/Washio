@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
 
 type G = {
-  code: string; senderName: string; recipientName: string; message: string; serviceName: string; vehicleClass: string
+  code: string; senderName: string; recipientName: string; recipientVocative: string; message: string; serviceName: string; vehicleClass: string
   location: string; address: string; slug: string; locationId: string; expiresAt: string | null; claimed: boolean
   mine: boolean; isSender: boolean; signedIn: boolean
 }
@@ -58,7 +58,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
         <button onClick={() => setOpened(true)} className="block w-full text-left active:scale-[0.99] transition-transform">
           <GiftWrap>
             <GiftCard>
-              <p className="text-[12px] font-bold tracking-[1.4px] uppercase text-[#B91C1C]">Για {g.recipientName}</p>
+              <p className="text-[12px] font-bold tracking-[1.4px] uppercase text-[#B91C1C]">Γεια σου {g.recipientVocative}</p>
               <p className="mt-1 text-[22px] font-bold text-[#10182A] leading-tight">{g.senderName} σου έκανε ένα δώρο 🎁</p>
               <p className="mt-3 text-[15px] font-semibold text-[#B91C1C]">Πάτα για να το ανοίξεις →</p>
             </GiftCard>
