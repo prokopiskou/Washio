@@ -1,7 +1,7 @@
 'use client'
 
 // Σελίδα του φίλου που πήρε το δώρο: /gift/<code> → «Πάρε το δώρο σου» → κλείνει ώρα στο πλυντήριο.
-import { use, useEffect, useState } from 'react'
+import { use, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
 
@@ -28,15 +28,26 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
     }).catch(() => setNotFound(true))
   }, [code])
 
+  // Επιστροφή από σύνδεση/εγγραφή (?claim=1): το δώρο παραλαμβάνεται αυτόματα, χωρίς δεύτερο πάτημα.
+  const autoRef = useRef(false)
+  useEffect(() => {
+    if (autoRef.current || !g || !g.signedIn || g.claimed || g.isSender) return
+    if (new URLSearchParams(window.location.search).get('claim') !== '1') return
+    autoRef.current = true
+    setOpened(true)
+    void claim()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [g])
+
   const bookUrl = g ? (g.slug ? `/locations/${g.slug}` : '/map') : '/map'
   const claim = async () => {
     if (!g) return
-    if (!g.signedIn) { router.push(`/login?redirect=${encodeURIComponent(`/gift/${code}`)}`); return }
+    if (!g.signedIn) { router.push(`/login?redirect=${encodeURIComponent(`/gift/${code}?claim=1`)}`); return }
     setBusy(true); setErr('')
     const r = await fetch(`/api/gifts/${encodeURIComponent(code)}`, { method: 'POST' })
     const d = await r.json().catch(() => ({}))
     setBusy(false)
-    if (r.status === 401) { router.push(`/login?redirect=${encodeURIComponent(`/gift/${code}`)}`); return }
+    if (r.status === 401) { router.push(`/login?redirect=${encodeURIComponent(`/gift/${code}?claim=1`)}`); return }
     if (!r.ok) { setErr(d.error || 'Σφάλμα'); return }
     router.push(bookUrl)
   }

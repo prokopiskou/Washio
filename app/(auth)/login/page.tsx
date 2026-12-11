@@ -357,7 +357,7 @@ function LoginPageContent() {
 
             {/* Από checkout (redirect → /booking) ΔΕΝ δίνουμε «συνέχεια ως επισκέπτης»: η κράτηση
                 θέλει λογαριασμό, και το κουμπί τον έβγαζε από τη ροή χάνοντας την ώρα που διάλεξε. */}
-            {!/\/booking/.test(String(params.get('redirect') || '')) && (
+            {!/\/(booking|gift)/.test(String(params.get('redirect') || '')) && (
               <button
                 onClick={() => { let native = false; try { native = !!(window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() } catch { /* web */ } router.push(native ? '/map' : '/') }}
                 className="w-full text-xs text-gray-400 text-center py-2"
