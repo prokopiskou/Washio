@@ -15,7 +15,7 @@ import { VehicleSelector } from '@/components/VehiclePicker'
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
 
-type Pack = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; service: string; vehicleClass?: string; days?: string }
+type Pack = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; validDays: number; service: string; vehicleClass?: string; days?: string; recurring?: string | null }
 
 const eur = (n: number) => `${Number(n).toFixed(Number.isInteger(n) ? 0 : 2).replace('.', ',')}€`
 
@@ -84,6 +84,7 @@ function PacksInner() {
   const [cashBusy, setCashBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [err, setErr] = useState('')
+  const [subBusy, setSubBusy] = useState('')
 
   useEffect(() => {
     fetch(`/api/packs?locationId=${encodeURIComponent(lid)}`).then(r => r.json()).then(d => { setLoc(d.location || null); setPacks(d.packs || []) }).catch(() => setPacks([]))
@@ -96,6 +97,15 @@ function PacksInner() {
     const { data } = await createClient().auth.getUser()
     if (!data.user) { router.push(`/login?redirect=${encodeURIComponent(`/packs?l=${lid}&p=${p.id}`)}`); return }
     funnel('pack_buy_click', { locationId: lid })
+    // Μηνιαία συνδρομή → σελίδα πληρωμής Stripe (επαναλαμβανόμενη χρέωση, ακύρωση όποτε θέλει).
+    if (p.recurring === 'month') {
+      setSubBusy(p.id)
+      const rs = await fetch('/api/packs/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packId: p.id }) })
+      const ds = await rs.json().catch(() => ({}))
+      if (!rs.ok || !ds.url) { setErr(ds.error || 'Σφάλμα'); setSubBusy(''); return }
+      window.location.href = ds.url
+      return
+    }
     setSel(p); setSecret('')
     const r = await fetch('/api/packs/intent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packId: p.id }) })
     const d = await r.json().catch(() => ({}))
@@ -228,14 +238,16 @@ function PacksInner() {
             </div>
           )}
           {packs?.filter(p => !p.vehicleClass || p.vehicleClass === 'any' || p.vehicleClass === vclass).map(p => (
-            <button key={p.id} onClick={() => buy(p)} disabled={!!sel}
+            <button key={p.id} onClick={() => buy(p)} disabled={!!sel || !!subBusy}
               className="w-full rounded-2xl border border-gray-200 p-4 text-left active:scale-[0.99] disabled:opacity-60">
               <div className="flex items-baseline justify-between">
                 <p className="text-[16px] font-semibold text-[#10182A]">{p.name}</p>
-                <p className="text-[18px] font-semibold text-[#10182A]">{eur(p.price)}</p>
+                <p className="text-[18px] font-semibold text-[#10182A]">{eur(p.price)}{p.recurring === 'month' && <span className="text-[13px] font-medium text-gray-500">/μήνα</span>}</p>
               </div>
               <p className="mt-1 text-[13px] text-gray-500">
-                {p.washes === 1
+                {p.recurring === 'month'
+                  ? <>{p.washes} πλυσίματα κάθε μήνα · {eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''} · ακύρωση όποτε θες{subBusy === p.id ? ' · άνοιγμα πληρωμής…' : ''}</>
+                  : p.washes === 1
                   ? `1 πλύσιμο · όποτε θες · ισχύει για ${Math.max(1, Math.round(p.validDays / 30))} ${Math.round(p.validDays / 30) > 1 ? 'μήνες' : 'μήνα'}`
                   : <>{eur(p.perWash)} το πλύσιμο{p.single > 0 && p.single > p.perWash ? ` αντί ${eur(p.single)}` : ''}{p.days ? ` · ${p.days}` : ''} · ισχύει για {Math.round(p.validDays / 30)} μήνες</>}
               </p>

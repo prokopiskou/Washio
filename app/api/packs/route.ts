@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
   const locationId = String(sp.get('locationId') || '')
   if (!/^[0-9a-f-]{36}$/i.test(locationId)) return NextResponse.json({ packs: [] })
   const [{ data: packs }, { data: loc }] = await Promise.all([
-    admin.from('wash_packs').select('id, name, washes, price, valid_days, service_id, vehicle_class, allowed_dows, services(name, price, price_suv)')
+    admin.from('wash_packs').select('id, name, washes, price, valid_days, service_id, vehicle_class, allowed_dows, recurring, services(name, price, price_suv)')
       .eq('location_id', locationId).eq('is_active', true).order('sort_order'),
     admin.from('locations').select('id, name, address, is_tunnel').eq('id', locationId).maybeSingle(),
   ])
@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
       service: svc.name || '', perWash: +(price / washes).toFixed(2), single,
       save: single > 0 ? Math.max(0, +(single * washes - price).toFixed(2)) : 0,
       vehicleClass: vc, days: DOW_LABEL((p.allowed_dows as number[] | null) || null),
+      recurring: (p.recurring as string | null) || null, // 'month' = μηνιαία συνδρομή
     }
   })
   return NextResponse.json({ location: loc, packs: out })

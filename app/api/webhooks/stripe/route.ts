@@ -3,6 +3,7 @@ import Stripe from 'stripe'
 import { createClient } from '@supabase/supabase-js'
 import { fulfillPaymentIntent } from '@/lib/fulfill-intent'
 import { fulfillPackIntent } from '@/lib/packs'
+import { fulfillPackSubscriptionInvoice, syncPackSubscription } from '@/lib/pack-subscriptions'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
 const supabase = createClient(
@@ -35,6 +36,17 @@ export async function POST(req: NextRequest) {
     }
     const r =await fulfillPaymentIntent(event.data.object as Stripe.PaymentIntent)
     return NextResponse.json(r.body, { status: r.status })
+  }
+
+  // Συνδρομές πλυσιμάτων: κάθε πληρωμένος μήνας → πλυσίματα του μήνα · αλλαγές κατάστασης → συγχρονισμός.
+  if (event.type === 'invoice.paid') {
+    const r = await fulfillPackSubscriptionInvoice(supabase, stripe, event.data.object as Stripe.Invoice).catch(e => ({ ok: false, error: String(e) }))
+    if (!r.ok && r.error !== 'not a pack subscription' && r.error !== 'no subscription') console.error('Pack subscription fulfill error:', r.error)
+    return NextResponse.json({ received: true })
+  }
+  if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted' || event.type === 'customer.subscription.created') {
+    try { await syncPackSubscription(supabase, event.data.object as Stripe.Subscription) } catch (e) { console.error('Pack subscription sync error:', e) }
+    return NextResponse.json({ received: true })
   }
 
   if (event.type === 'charge.refunded') {
