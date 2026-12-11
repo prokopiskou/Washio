@@ -7,7 +7,7 @@ import Link from 'next/link'
 //  1) Αρχή μήνα: «Έκδοση» για τον προηγούμενο μήνα (όλα τα πλυντήρια) → PDF στο email τους.
 //  2) Όταν πληρώσει: «Εξόφληση» → απόδειξη είσπραξης. Συμψηφισμός (του χρωστάμε) → εξοφλείται στην έκδοση.
 type Inv = { status: string; invoice_number: string | null; mydata_mark: string | null; settlement: string; emailed_to: string | null; error: string | null; gross: number; paid_at: string | null } | null
-type Row = { groupId?: string | null; locationId: string; name: string; afm: string; email: string | null; bookings: number; gross: number; net: number; vat: number; invoice: Inv }
+type Row = { groupId?: string | null; locationId: string; name: string; afm: string; email: string | null; bookings: number; packs?: number; subs?: number; gross: number; net: number; vat: number; invoice: Inv }
 
 const eur = (n: number) => n.toFixed(2).replace('.', ',') + '€'
 function prevMonth() {
@@ -151,7 +151,7 @@ export default function InvoicesPage() {
               </select>
               <button type="button" onClick={() => {
                 // Έτοιμες γραμμές για χειροκίνητη έκδοση στο timologio: περιγραφή · καθαρό · ΦΠΑ · σύνολο.
-                const txt = [`ΑΦΜ ${g.afm} · ${month}`, ...g.list.map(r => `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${month} · ${r.name} · ${r.bookings} κρατήσεις\tκαθαρό ${r.net.toFixed(2)}\tΦΠΑ 24% ${r.vat.toFixed(2)}\tσύνολο ${r.gross.toFixed(2)}`),
+                const txt = [`ΑΦΜ ${g.afm} · ${month}`, ...g.list.map(r => `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${month} · ${r.name} · ${r.bookings} κρατήσεις${r.packs ? ` + ${r.packs} πακέτα` : ''}${r.subs ? ` + ${r.subs} συνδρομές` : ''}\tκαθαρό ${r.net.toFixed(2)}\tΦΠΑ 24% ${r.vat.toFixed(2)}\tσύνολο ${r.gross.toFixed(2)}`),
                   `ΣΥΝΟΛΟ\tκαθαρό ${g.list.reduce((s, r) => s + r.net, 0).toFixed(2)}\tΦΠΑ ${g.list.reduce((s, r) => s + r.vat, 0).toFixed(2)}\tσύνολο ${g.gross.toFixed(2)}`].join('\n')
                 navigator.clipboard?.writeText(txt).then(() => setMsg(m => ({ ...m, ['g:' + g.gid]: '📋 Αντιγράφηκε' })), () => {})
               }} className="h-8 px-3 rounded-lg border border-gray-300 bg-white text-[12px] font-semibold">Αντιγραφή για timologio</button>
@@ -186,7 +186,7 @@ export default function InvoicesPage() {
                       <div className="font-medium text-gray-900">{r.name}</div>
                       <div className="text-[11px] text-gray-400">{r.email || 'χωρίς email'}</div>
                     </td>
-                    <td className="p-2.5 text-right">{r.bookings}</td>
+                    <td className="p-2.5 text-right">{r.bookings}{r.packs || r.subs ? <span className="block text-[10px] text-gray-500">+{(r.packs || 0) + (r.subs || 0)} πακ./συνδρ.</span> : null}</td>
                     <td className="p-2.5 text-right">
                       <div className="font-semibold">{eur(r.gross)}</div>
                       <div className="text-[11px] text-gray-400">{eur(r.net)} + {eur(r.vat)}</div>

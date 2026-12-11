@@ -70,6 +70,39 @@ async function billableBookings(month: string, locationId?: string): Promise<BRo
   return ((data || []) as unknown as BRow[]).filter(b => !isInternalEmail(b.profiles?.email) || (!!b.booking_ref && allow.has(b.booking_ref)))
 }
 
+/** Πωλήσεις ΠΑΚΕΤΩΝ & ΣΥΝΔΡΟΜΩΝ του μήνα (ημ/νία αγοράς / χρέωσης περιόδου, ώρα Αθήνας).
+ *  Τα χρήματα είναι του πλυντηρίου (εισπράχθηκαν με κάρτα από Washio)· η προμήθεια = pack_purchases.platform_fee.
+ *  Οι κρατήσεις «Από πακέτο» έχουν platform_fee 0 / stripe_payment_status 'pack' → δεν μετράνε διπλά.
+ *  Εκτός: επιστροφές (status 'refunded') και λογαριασμοί ομάδας. */
+type PRow = { location_id: string; price: number | null; platform_fee: number | null; status: string | null; user_id: string | null; created_at: string; payment_intent_id: string | null }
+async function packSales(month: string, locationId?: string) {
+  const { from, to } = monthRange(month)
+  const athens = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Athens' }).format(new Date(iso))
+  // Περιθώριο μίας μέρας (UTC vs Αθήνα) → φιλτράρισμα με ημερομηνία Αθήνας.
+  const lo = new Date(Date.parse(from + 'T00:00:00Z') - 864e5).toISOString()
+  const hi = new Date(Date.parse(to + 'T23:59:59Z') + 864e5).toISOString()
+  let q = admin.from('pack_purchases').select('location_id, price, platform_fee, status, user_id, created_at, payment_intent_id')
+    .gte('created_at', lo).lte('created_at', hi).limit(10000)
+  if (locationId) q = q.eq('location_id', locationId)
+  const { data, error } = await q
+  if (error) throw new Error(error.message)
+  const rows = ((data || []) as PRow[]).filter(p => { const d = athens(p.created_at); return d >= from && d <= to && p.status !== 'refunded' })
+  const uids = [...new Set(rows.map(r => r.user_id).filter(Boolean) as string[])]
+  const { data: profs } = uids.length ? await admin.from('profiles').select('id, email').in('id', uids) : { data: [] as { id: string; email: string | null }[] }
+  const emailOf = new Map(((profs || []) as { id: string; email: string | null }[]).map(p => [p.id, p.email]))
+  const out = new Map<string, { sales: number; fee: number; count: number; subs: number }>()
+  for (const p of rows) {
+    if (isInternalEmail(emailOf.get(p.user_id || '') || undefined)) continue
+    const cur = out.get(p.location_id) || { sales: 0, fee: 0, count: 0, subs: 0 }
+    cur.sales = r2(cur.sales + (Number(p.price) || 0))
+    cur.fee = r2(cur.fee + (Number(p.platform_fee) || 0))
+    cur.count += 1
+    if (String(p.payment_intent_id || '').startsWith('in_')) cur.subs += 1   // συνδρομή: κλειδί = Stripe invoice id
+    out.set(p.location_id, cur)
+  }
+  return out
+}
+
 /** Εισπράξεις καρτών μέσω Washio ανά πλυντήριο για τον μήνα (τις χρωστάμε στο πλυντήριο).
  *  ΠΟΣΟ ΠΟΥ ΧΡΕΩΘΗΚΕ ΣΤΗΝ ΚΑΡΤΑ = τιμή − κουπόνι (το κουπόνι το απορροφά το πλυντήριο· ίδιο με admin/Εκκαθαρίσεις).
  *  Επαληθευμένο 1–1 με το Stripe για τον Νοέμβριο 2026. Μερική επιστροφή → αφαιρείται. */
@@ -82,6 +115,8 @@ async function cardCollections(month: string, locationId?: string) {
     const kept = ps === 'paid' ? net : Math.max(0, net - (Number(b.refund_amount) || 0))
     out.set(b.location_id, r2((out.get(b.location_id) || 0) + kept))
   }
+  // + πωλήσεις πακέτων / συνδρομών (κάρτα μέσω Washio → ανήκουν στο πλυντήριο).
+  for (const [id, p] of await packSales(month, locationId)) out.set(id, r2((out.get(id) || 0) + p.sales))
   return out
 }
 
@@ -105,16 +140,25 @@ async function previousUnpaid(locationId: string, month: string) {
 
 /** Προμήθεια μήνα ανά πλυντήριο: άθροισμα platform_fee, χωρίς ακυρώσεις / no-show / κρατήσεις ομάδας. */
 async function commissions(month: string, locationId?: string) {
-  const out = new Map<string, { gross: number; count: number }>()
+  const out = new Map<string, { gross: number; count: number; packs: number; subs: number; packFee: number }>()
+  const blank = () => ({ gross: 0, count: 0, packs: 0, subs: 0, packFee: 0 })
   for (const b of await billableBookings(month, locationId)) {
     // Μόνο κρατήσεις με προμήθεια: οι χειροκίνητες του πλυντηρίου (δικοί του πελάτες) έχουν 0.
     if (!(Number(b.platform_fee) > 0)) continue
     // Πλήρης επιστροφή χρημάτων → καμία προμήθεια.
     if (b.stripe_payment_status === 'refunded') continue
-    const cur = out.get(b.location_id) || { gross: 0, count: 0 }
+    const cur = out.get(b.location_id) || blank()
     cur.gross += Number(b.platform_fee) || 0
     cur.count += 1
     out.set(b.location_id, cur)
+  }
+  // + προμήθεια πακέτων / συνδρομών (στην αγορά· οι κρατήσεις από πακέτο έχουν 0).
+  for (const [id, p] of await packSales(month, locationId)) {
+    if (!(p.fee > 0)) continue
+    const cur = out.get(id) || blank()
+    cur.gross += p.fee; cur.packFee = r2(cur.packFee + p.fee)
+    cur.packs += p.count - p.subs; cur.subs += p.subs
+    out.set(id, cur)
   }
   for (const [k, v] of out) { v.gross = r2(v.gross); if (v.gross <= 0) out.delete(k) }
   return out
@@ -193,7 +237,7 @@ export async function GET(req: NextRequest) {
         // (και όσα πλυντήρια έχει ακόμα ο ίδιος ως κύριος λογαριασμός, μέχρι να μπει υπεύθυνος)
         groupId: billTo && groups.has(billTo) ? billTo : null,
         locationId: l.id, name: String(l.name).trim(), afm: l.afm || '', email,
-        bookings: s.count, gross: s.gross, net: r2(s.gross / (1 + VAT)), vat: r2(s.gross - s.gross / (1 + VAT)),
+        bookings: s.count, packs: s.packs, subs: s.subs, packFee: s.packFee, gross: s.gross, net: r2(s.gross / (1 + VAT)), vat: r2(s.gross - s.gross / (1 + VAT)),
         invoice: i || null,
         card: cards.get(l.id) || 0,
         prevUnpaid: r2((await previousUnpaid(l.id, month)).reduce((a, x) => a + x.gross, 0)),
@@ -212,8 +256,8 @@ export async function GET(req: NextRequest) {
         const list = rows.filter(r => keyOf(r) === k)
         const o = list.map(r => legal.get(r.locationId)).find(Boolean) || {}
         const lines = list.map(r => ({
-          description: `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${label} · ${r.name} · ${r.bookings} κρατήσεις`,
-          net: r.net, vat: r.vat, gross: r.gross, location: r.name, bookings: r.bookings,
+          description: `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${label} · ${r.name} · ${countLabel(r.bookings, r.packs, r.subs)}`,
+          net: r.net, vat: r.vat, gross: r.gross, location: r.name, bookings: r.bookings, packs: r.packs, subs: r.subs, packFee: r.packFee,
         }))
         return {
           chain: k.startsWith('g:'),
@@ -294,13 +338,17 @@ async function offsetPrevious(prev: Prev, label: string) {
     await q
   }
 }
+/** «12 κρατήσεις + 3 πακέτα + 2 συνδρομές» */
+function countLabel(bookings: number, packs = 0, subs = 0) {
+  return [`${bookings} κρατήσεις`, packs ? `${packs} ${packs === 1 ? 'πακέτο' : 'πακέτα'}` : '', subs ? `${subs} ${subs === 1 ? 'συνδρομή' : 'συνδρομές'}` : ''].filter(Boolean).join(' + ')
+}
 function monthLabel(m: string) { try { return monthRange(m).label } catch { return m } }
 function statementHtml(st: Stmt, gross: number, label: string, month: string) {
   const row = (l: string, v: string, b = false) => `<tr><td style="padding:6px 0;${b ? 'font-weight:700;border-top:1px solid #E5E7EB;' : 'color:#6B7280;'}">${l}</td><td style="text-align:right;${b ? 'font-weight:700;border-top:1px solid #E5E7EB;' : ''}">${v}</td></tr>`
   const prevRows = st.prev.map(p => row(`− Ανεξόφλητο τιμολόγιο ${esc(monthLabel(p.month))}${p.number ? ' (' + esc(p.number) + ')' : ''}`, '−' + eur(p.gross))).join('')
   const body = `<h3 style="margin:18px 0 6px;font-size:16px;">Εκκαθάριση ${esc(label)}</h3>
     <table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin:0 0 12px;">
-      ${row('Πληρωμές με κάρτα μέσω Washio (σας ανήκουν)', eur(st.card))}
+      ${row('Πληρωμές με κάρτα μέσω Washio — κρατήσεις, πακέτα, συνδρομές (σας ανήκουν)', eur(st.card))}
       ${row(`− Προμήθεια ${esc(label)} (συνημμένο τιμολόγιο)`, '−' + eur(gross))}
       ${prevRows}
       ${st.offset ? row('Σας αποδίδουμε', eur(st.payout), true) : row('Υπόλοιπο προς πληρωμή', eur(st.due), true)}
@@ -354,7 +402,7 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
   const lines = locs.map(l => {
     const s = sums.get(l.id)!
     const net = r2(s.gross / (1 + VAT))
-    return { id: l.id, name: String(l.name).trim(), count: s.count, gross: s.gross, net, vat: r2(s.gross - net) }
+    return { id: l.id, name: String(l.name).trim(), count: s.count, packs: s.packs, subs: s.subs, gross: s.gross, net, vat: r2(s.gross - net) }
   })
   const tot = { count: lines.reduce((a, x) => a + x.count, 0), gross: r2(lines.reduce((a, x) => a + x.gross, 0)), net: r2(lines.reduce((a, x) => a + x.net, 0)), vat: r2(lines.reduce((a, x) => a + x.vat, 0)) }
   const owner = await ownerContact(groupId)
@@ -391,7 +439,7 @@ async function issueGroup(adminEmail: string, body: { groupId?: string; month?: 
         // Μία γραμμή ανά πλυντήριο.
         items: lines.map(x => ({
           description: `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${range.label}`,
-          extra_description: `${x.name} · ${x.count} κρατήσεις`,
+          extra_description: `${x.name} · ${countLabel(x.count, x.packs, x.subs)}`,
           quantity: 1, unit_net_value: x.net, net_amount: x.net, vat_amount: x.vat, tax_id: taxId,
           mydata_classification_category: process.env.OXYGEN_MYDATA_CATEGORY || 'category1_3',
           mydata_classification_type: process.env.OXYGEN_MYDATA_TYPE || 'E3_561_001',
@@ -549,7 +597,7 @@ export async function POST(req: NextRequest) {
           : `Προμήθεια διαμεσολάβησης κρατήσεων μέσω Washio, ${range.gen}. Πληρωμή έως ${nextMonthDue(month)}.`,
         items: [{
           description: `Προμήθεια διαμεσολάβησης κρατήσεων Washio — ${range.label}`,
-          extra_description: `${name} · ${s.count} κρατήσεις`,
+          extra_description: `${name} · ${countLabel(s.count, s.packs, s.subs)}`,
           quantity: 1, unit_net_value: net, net_amount: net, vat_amount: vat, tax_id: taxId,
           mydata_classification_category: process.env.OXYGEN_MYDATA_CATEGORY || 'category1_3',
           mydata_classification_type: process.env.OXYGEN_MYDATA_TYPE || 'E3_561_001',
