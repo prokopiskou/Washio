@@ -32,7 +32,8 @@ export async function POST(req: NextRequest) {
 
   const locName = (pack.locations as { name?: string } | null)?.name || ''
   const origin = req.nextUrl.origin
-  const meta = { kind: 'pack_sub', packId: pack.id, locationId: pack.location_id, userId: user.id, userEmail: user.email || '', price: String(pack.price) }
+  // app:'washio' → τα webhooks του WithinSuccess (κοινός λογαριασμός Stripe) αγνοούν αυτά τα events.
+  const meta = { app: 'washio', kind: 'pack_sub',packId: pack.id, locationId: pack.location_id, userId: user.id, userEmail: user.email || '', price: String(pack.price) }
   const session = await stripe.checkout.sessions.create({
     mode: 'subscription',
     ...(customerId ? { customer: customerId } : { customer_email: user.email || undefined }),
