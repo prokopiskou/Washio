@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   const { data } = await admin.from('pack_purchases')
     .select('id, name, washes_total, washes_left, price, expires_at, status, created_at, location_id, payment_intent_id, locations(name, address, is_tunnel, slug)')
-    .eq('user_id', user.id).order('created_at', { ascending: false })
+    .eq('user_id', user.id).neq('status', 'gift').order('created_at', { ascending: false })
   const packs = (data || []).map((p: Record<string, unknown>) => {
     const loc = (p.locations || {}) as { name?: string; address?: string; is_tunnel?: boolean; slug?: string }
     return {

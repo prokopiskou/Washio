@@ -513,6 +513,8 @@ function MapPageContent() {
   const service = visibleServices.find(s => s.id === selectedService)
   const selectedServicePrice = service ? priceFor(service) : undefined
   const canBook = selectedService && selectedSlot
+  // Λειτουργία δώρου (/map?gift=1): διαλέγεις πλυντήριο + υπηρεσία → «Κάνε δώρο» (χωρίς ώρα).
+  const giftMode = params.get('gift') === '1'
 
   // Get price for marker (lowest available service price for ΙΧ)
   const getMarkerPrice = (loc: Location): number | null => {
@@ -1915,7 +1917,7 @@ function MapPageContent() {
               </div>}
 
               {/* Μέρες + καιρός (7 μέρες) — η «Ιδανική» με αχνό πλαίσιο */}
-              {selectedService && (() => {
+              {selectedService && !giftMode && (() => {
                 const cur = sheetDate || activeDate
                 const days = stripDays.slice(0, 7)
                 const curWx = wxBy.get(cur)
@@ -1960,10 +1962,10 @@ function MapPageContent() {
               })()}
 
               {/* Time slots */}
-              {selectedService && sheetDate && sheetDate !== getTodayValue() && visibleSlots.length > 0 && (
+              {selectedService && !giftMode && sheetDate && sheetDate !== getTodayValue() && visibleSlots.length > 0 && (
                 <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-1.5">{t.timesFor} {dayLabel(sheetDate)}</p>
               )}
-              {selectedService && (
+              {selectedService && !giftMode && (
                 <div className="flex gap-2 mb-4 overflow-x-auto scrollbar-hide pb-1">
                   {visibleSlots.length === 0 ? (
                     findingNext
@@ -1988,6 +1990,24 @@ function MapPageContent() {
               )}
 
               {/* CTAs */}
+              {giftMode ? (
+                <div>
+                  {service && !service.is_range && vehicleType !== 'Μοτοσικλέτα' ? (
+                    <button
+                      onClick={() => router.push(`/gift/new?l=${selectedLocation.id}&s=${service.id}&v=${vehicleType === 'SUV' ? 'suv' : 'car'}`)}
+                      className="w-full text-white text-sm font-semibold py-3.5 rounded-[14px] flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
+                      style={{ background: 'linear-gradient(135deg, #C62828 0%, #8E1B1B 100%)', boxShadow: '0 8px 20px rgba(142,27,27,0.35)' }}>
+                      <span>🎁 Κάνε δώρο αυτό το πλύσιμο</span>
+                      <span className="w-px h-4 bg-white/25" />
+                      <span>€{eur(Number(listPriceFor(service)) || 0)}</span>
+                    </button>
+                  ) : (
+                    <div className="w-full bg-gray-100 text-gray-500 text-sm font-medium py-3.5 rounded-[14px] flex items-center justify-center">
+                      {!service ? '🎁 Διάλεξε πλύσιμο για δώρο' : 'Διάλεξε πλύσιμο με σταθερή τιμή για δώρο'}
+                    </div>
+                  )}
+                </div>
+              ) : (
               <div className="flex gap-2">
                 {canBook ? (
                   <button
@@ -2013,6 +2033,7 @@ function MapPageContent() {
                   {t.otherDay}
                 </button>
               </div>
+              )}
               </>)}
             </div>
           )}

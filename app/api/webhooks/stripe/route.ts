@@ -3,6 +3,7 @@ import Stripe from 'stripe'
 import { createClient } from '@supabase/supabase-js'
 import { fulfillPaymentIntent } from '@/lib/fulfill-intent'
 import { fulfillPackIntent } from '@/lib/packs'
+import { fulfillGiftIntent } from '@/lib/gifts'
 import { fulfillPackSubscriptionInvoice, syncPackSubscription } from '@/lib/pack-subscriptions'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
@@ -26,6 +27,12 @@ export async function POST(req: NextRequest) {
 
   if (event.type === 'payment_intent.succeeded') {
     const pi = event.data.object as Stripe.PaymentIntent
+    // Δώρο πλυσίματος (lib/gifts) — πακέτο 1 πλυσίματος + SMS/email στον φίλο. Πάντα 200.
+    if (pi.metadata?.kind === 'gift') {
+      const r = await fulfillGiftIntent(supabase, pi)
+      if (!r.ok) console.error('Gift fulfill error:', r.error)
+      return NextResponse.json({ received: true, gift: r })
+    }
     // Αγορά πακέτου πλυσιμάτων (lib/packs) — όχι κράτηση.
     if (pi.metadata?.kind === 'pack') {
       const r = await fulfillPackIntent(supabase, pi)

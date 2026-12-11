@@ -13,6 +13,7 @@ const LandingPage = dynamic(() => import('./landing/page'))
 import { BottomNav } from '@/components/BottomNav'
 import { CouponActiveBanner } from '@/components/CouponActiveBanner'
 import { OwnWashBanner } from '@/components/OwnWashBanner'
+import { GiftBanner } from '@/components/GiftBanner'
 import { WashioLoader } from '@/components/WashioLoader'
 import { AppRatingPrompt } from '@/components/AppRatingPrompt'
 import { RateLastWash } from '@/components/RateLastWash'
@@ -541,6 +542,9 @@ export default function HomePage() {
               </div>
             </div>
           </button>
+
+          {/* Δώρο πλυσίματος (Χριστούγεννα) */}
+          <GiftBanner />
 
           {/* Quick actions */}
           <div className="grid grid-cols-2 gap-3">
