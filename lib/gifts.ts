@@ -144,7 +144,7 @@ function shell(inner: string) {
 
 export function giftEmailHtml(gift: GiftRow, loc: { name: string; address: string }, url: string) {
   const msg = gift.message ? `<div style="margin:18px 0 0;padding:16px 18px;background:#FFF7E6;border-radius:14px;border:1px solid #F3D38B;">
-      <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1px;color:#B7791F;">Η ΕΥΧΗ ΤΟΥ/ΤΗΣ ${escapeHtml(gift.sender_name.toUpperCase())}</p>
+      <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1px;color:#B7791F;">Η ΕΥΧΗ ΤΟΥ/ΤΗΣ ${escapeHtml(gift.sender_name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase())}</p>
       <p style="margin:0;font-size:15px;line-height:1.55;color:#10182A;white-space:pre-line;">${escapeHtml(gift.message)}</p></div>` : ''
   return `<div style="background:#0B1324;padding:26px 12px;font-family:-apple-system,Segoe UI,Arial,sans-serif;">
   <div style="max-width:520px;margin:0 auto;">
