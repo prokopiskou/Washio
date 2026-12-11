@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 
   const [locs, hours, busy, exc] = await Promise.all([
     admin.from('locations')
-      .select('id, name, address, city, slug, lat, lng, capacity, photos, services(id, name, price, price_moto, price_suv, duration_minutes, is_range, price_min, price_max, price_min_suv, price_max_suv, is_active, sort_order), reviews(rating)')
+      .select('id, name, address, city, slug, lat, lng, capacity, photos, services(id, name, price, price_moto, price_suv, duration_minutes, display_duration_minutes, is_range, price_min, price_max, price_min_suv, price_max_suv, is_active, sort_order), reviews(rating)')
       .eq('is_active', true),
     admin.from('location_hours').select('location_id, open_time, close_time, open_time2, close_time2, is_closed').eq('day_of_week', dow),
     admin.from('bookings').select('location_id, slot_start_time, duration_minutes')
