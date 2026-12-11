@@ -80,22 +80,24 @@ export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Pro
   const { data: loc } = await admin.from('locations').select('name, owner_id').eq('id', b.locationId).maybeSingle()
   const vehicleLine = [b.carModel, b.carPlate, b.isTaxi ? '🚕 ΤΑΞΙ' : ''].filter(Boolean).join(' · ')
   const d = new Date(b.slotDate)
+  // Δώρο πλυσίματος (lib/gifts): το πακέτο λέγεται «🎁 Δώρο · …» → το πλυντήριο το βλέπει ως ΔΩΡΟ.
+  const isGift = String(pack.name || '').startsWith('🎁')
   if (!isReviewerEmail(b.userEmail)) {
     if (await shouldNotifyOwnerNow(admin, b.locationId, b.slotDate)) {
       await sendPush((loc as { owner_id?: string } | null)?.owner_id, {
-        title: '🎟 Νέα κράτηση — ΑΠΟ ΠΑΚΕΤΟ (προπληρωμένη)',
+        title: isGift ? '🎁 Νέα κράτηση — ΔΩΡΟ (προπληρωμένο)' : '🎟 Νέα κράτηση — ΑΠΟ ΠΑΚΕΤΟ (προπληρωμένη)',
         body: `Μην εισπράξεις τίποτα • ${svc.name} • ${d.getDate()} ${MONTHS[d.getMonth()]} ${b.slotStartTime.slice(0, 5)}${vehicleLine ? ' • ' + vehicleLine : ''}`,
         url: `/dashboard?booking=${inserted.id}`,
       })
     }
     await sendOwnerBookingEmail(admin, {
       ownerId: (loc as { owner_id?: string } | null)?.owner_id, locationId: b.locationId, locationName: loc?.name,
-      bookingRef, serviceName: `${svc.name} · από πακέτο`, slotDate: b.slotDate, slotStartTime: b.slotStartTime, carPlate: vehicleLine,
+      bookingRef, serviceName: `${svc.name} · ${isGift ? '🎁 δώρο (προπληρωμένο)' : 'από πακέτο'}`, slotDate: b.slotDate, slotStartTime: b.slotStartTime, carPlate: vehicleLine,
       total: pack.perWash, isCash: false, addons: [],
     })
   }
   await notifyAdminNewBooking({
-    bookingRef, locationName: loc?.name || '—', serviceName: `${svc.name} (πακέτο)`,
+    bookingRef, locationName: loc?.name || '—', serviceName: `${svc.name} (${isGift ? 'δώρο' : 'πακέτο'})`,
     slotDate: b.slotDate, slotTime: b.slotStartTime, total: pack.perWash, coupon: 0, method: 'card', customerEmail: b.userEmail,
   }).catch(() => {})
 
