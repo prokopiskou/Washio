@@ -117,11 +117,12 @@ export const VehicleSelector = forwardRef<VehicleSelectorHandle, {
       {gate ? null : garage.length === 0 ? <VehicleChip choice={choice} onClick={show} locale={locale} big={big} /> : (
         <div className="flex gap-1.5 overflow-x-auto scrollbar-hide -mx-0.5 px-0.5 py-0.5">
           {garage.map(v => {
-            const on = !!choice && choiceKey(v) === choiceKey(choice)
+            // Ένα μόνο όχημα → πάντα επιλεγμένο (και οπτικά), ακόμα και πριν «προλάβει» να αποθηκευτεί η επιλογή.
+            const on = garage.length === 1 || (!!choice && choiceKey(v) === choiceKey(choice))
             const label = v.kind === 'moto' ? (v.label || t.moto) : v.label
             return (
               <div key={choiceKey(v)} className={`shrink-0 h-9 max-w-[200px] pl-3.5 pr-1 rounded-full text-[13px] font-semibold border flex items-center gap-1 transition-all ${on ? 'bg-washio-cyan text-white border-washio-cyan shadow-[0_4px_12px_rgba(25,168,199,0.30)]' : 'bg-white text-washio-navy border-washio-border'}`}>
-                <button type="button" onClick={() => { if (!on) onPick(v) }} className="truncate whitespace-nowrap">{label}</button>
+                <button type="button" onClick={() => { if (!choice || choiceKey(v) !== choiceKey(choice)) onPick(v) }} className="truncate whitespace-nowrap">{label}</button>
                 {/* × διαγραφή οχήματος (με επιβεβαίωση — να μη σβηστεί κατά λάθος) */}
                 <button type="button" aria-label={`${t.remove} ${label}`}
                   onClick={e => { e.stopPropagation(); if (confirm(`${t.remove} «${label}»;`)) removeFromGarage(v) }}

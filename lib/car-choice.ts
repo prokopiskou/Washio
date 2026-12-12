@@ -127,8 +127,10 @@ export function useCarChoice(): [CarChoice | null, (c: CarChoice | null) => void
   // Έχει οχήματα αλλά κανένα επιλεγμένο (π.χ. ένα μόνο όχημα) → επιλέγεται αυτόματα το πρώτο.
   // Πριν: έβλεπε το όχημά του αλλά όχι επιλεγμένο, και ο χάρτης δεν έδειχνε υπηρεσίες.
   const garage = useGarage()
+  // Το ίδιο αν η «επιλογή» είναι παλιό όχημα που δεν υπάρχει πια στα οχήματά του (φαινόταν κανένα επιλεγμένο).
   useEffect(() => {
-    if (!choice && garage.length) setCarChoice(garage[0])
+    if (!garage.length) return
+    if (!choice || !garage.some(g => choiceKey(g) === choiceKey(choice))) setCarChoice(garage[0])
   }, [choice, garage])
   // Κάθε επιλογή μπαίνει και στα οχήματά μου (δεν χάνεται το προηγούμενο).
   const set = (c: CarChoice | null) => { if (c) addToGarage(c); else setCarChoice(null) }
