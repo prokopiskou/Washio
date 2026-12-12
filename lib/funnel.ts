@@ -17,6 +17,8 @@ export type FunnelStep =
   | 'consent_all' | 'consent_reject' | 'consent_custom'
   // Βαθμολογία εφαρμογής: native παράθυρο Apple/Google ζητήθηκε · ή άνοιξε το store (web / fallback)
   | 'app_review_prompt' | 'app_review_store' | 'app_coupon_cta' | 'guest_push_prompt' | 'guest_push_yes' | 'guest_push_no' | 'checkout_blocked' | 'app_coupon_screen' | 'app_coupon_skip' | 'calendar_open' | 'calendar_add' | 'pack_view' | 'pack_buy_click' | 'pack_use' | 'pack_upsell_click'
+  // Δώρο πλυσίματος: σελίδα δώρου → χάρτης (δώρο) → φόρμα → πληρωμή → πληρώθηκε · φίλος: άνοιξε link → άνοιξε κουτί → παρέλαβε
+  | 'gift_view' | 'gift_map' | 'gift_form' | 'gift_pay_open' | 'gift_paid' | 'gift_open' | 'gift_unwrap' | 'gift_claimed'
 
 function storageId(store: 'local' | 'session', key: string): string {
   try {

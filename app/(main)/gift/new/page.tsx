@@ -9,6 +9,7 @@ import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-
 import { createClient } from '@/lib/supabase/client'
 import { useSwipeBack } from '@/lib/useSwipeBack'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
+import { funnel } from '@/lib/funnel'
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
 const eur = (n: number) => `${Number(n).toFixed(Number.isInteger(n) ? 0 : 2).replace('.', ',')}€`
@@ -71,7 +72,7 @@ function Inner() {
 
   useEffect(() => {
     fetch(`/api/gifts/intent?l=${encodeURIComponent(l)}&s=${encodeURIComponent(s)}&v=${v}`)
-      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) setLoadErr(d.error || 'Δεν βρέθηκε'); else setPv(d) })
+      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) setLoadErr(d.error || 'Δεν βρέθηκε'); else { setPv(d); funnel('gift_form', { locationId: l, meta: { price: d.price } }) } })
       .catch(() => setLoadErr('Σφάλμα σύνδεσης'))
     const sb = createClient()
     sb.auth.getUser().then(async ({ data }) => {
@@ -101,6 +102,7 @@ function Inner() {
     setBusy(false)
     if (!r.ok || !d.clientSecret) { setErr(d.error || 'Σφάλμα'); return }
     setPay({ secret: d.clientSecret, cs: d.customerSessionClientSecret || undefined, giftId: d.giftId })
+    funnel('gift_pay_open', { locationId: l, meta: { price: d.price, phone: !!phone, email: !!remail, msg: !!message } })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 

@@ -1994,7 +1994,7 @@ function MapPageContent() {
                 <div>
                   {service && !service.is_range && vehicleType !== 'Μοτοσικλέτα' ? (
                     <button
-                      onClick={() => router.push(`/gift/new?l=${selectedLocation.id}&s=${service.id}&v=${vehicleType === 'SUV' ? 'suv' : 'car'}`)}
+                      onClick={() => { funnel('gift_map', { locationId: selectedLocation.id, meta: { svc: service.name } }); router.push(`/gift/new?l=${selectedLocation.id}&s=${service.id}&v=${vehicleType === 'SUV' ? 'suv' : 'car'}`) }}
                       className="w-full text-white text-sm font-semibold py-3.5 rounded-[14px] flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
                       style={{ background: 'linear-gradient(135deg, #C62828 0%, #8E1B1B 100%)', boxShadow: '0 8px 20px rgba(142,27,27,0.35)' }}>
                       <span>🎁 Κάνε δώρο αυτό το πλύσιμο</span>

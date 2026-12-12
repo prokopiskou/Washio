@@ -4,6 +4,7 @@
 import { use, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
+import { funnel } from '@/lib/funnel'
 
 type G = {
   code: string; senderName: string; recipientName: string; recipientVocative: string; message: string; serviceName: string; vehicleClass: string
@@ -25,6 +26,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
     fetch(`/api/gifts/${encodeURIComponent(code)}`).then(async r => {
       if (!r.ok) { setNotFound(true); return }
       const d = await r.json(); setG(d); if (d.claimed || d.isSender) setOpened(true)
+      if (!d.isSender) funnel('gift_open', { meta: { code, claimed: !!d.claimed, signedIn: !!d.signedIn } })
     }).catch(() => setNotFound(true))
   }, [code])
 
@@ -49,6 +51,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
     setBusy(false)
     if (r.status === 401) { router.push(`/login?redirect=${encodeURIComponent(`/gift/${code}?claim=1`)}`); return }
     if (!r.ok) { setErr(d.error || 'Σφάλμα'); return }
+    funnel('gift_claimed', { meta: { code } })
     router.push(bookUrl)
   }
 
@@ -66,7 +69,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
     <div className="mx-auto max-w-md px-5 pb-16 pt-[calc(var(--safe-top)+24px)]">
       {!g ? <div className="h-[340px] rounded-[26px] bg-gray-100 animate-pulse" /> : !opened ? (
         // Κλειστό δώρο: πάτα για να το ανοίξεις.
-        <button onClick={() => setOpened(true)} className="block w-full text-left active:scale-[0.99] transition-transform">
+        <button onClick={() => { setOpened(true); funnel('gift_unwrap', { meta: { code } }) }} className="block w-full text-left active:scale-[0.99] transition-transform">
           <GiftWrap>
             <GiftCard>
               <p className="text-[12px] font-bold tracking-[1.4px] uppercase text-[#B91C1C]">Γεια σου {g.recipientVocative}</p>

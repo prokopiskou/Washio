@@ -4,6 +4,7 @@
 import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
+import { funnel } from '@/lib/funnel'
 
 type St = { status: string; code: string | null; url: string | null; recipientName: string; hasPhone: boolean; hasEmail: boolean; serviceName: string; location: string }
 
@@ -22,6 +23,7 @@ function Inner() {
       const d = await r.json().catch(() => null)
       if (!alive) return
       if (d) setSt(d)
+      if (d && d.status !== 'pending') funnel('gift_paid', { meta: { price: d.price, g } })
       // Η πληρωμή μπορεί να επιβεβαιωθεί λίγα δευτερόλεπτα αργότερα.
       if (d && d.status === 'pending' && tries++ < 6) setTimeout(load, 2500)
     }

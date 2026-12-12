@@ -3,7 +3,7 @@
 // Κάθε κύμα = μία γραμμή campaigns με ΕΝΑ κανάλι ('email' ή 'push') και scheduled_at.
 // segment (jsonb): { all, km, days, viewed_days, booked, favorite, svc_like, exclude_booked_since, exclude_campaign_bookers }
 //   all: true → ΟΛΟΙ οι χρήστες (π.χ. ανακοίνωση Washio Club) — χωρίς πλυντήριο
-// offer (jsonb):   { url, cta, preheader, kicker, headline, bullets[], footnote }
+// offer (jsonb):   { url, cta, preheader, kicker, headline, bullets[], footnote, theme? }  theme: 'xmas' → χριστουγεννιάτικο σχέδιο (κόκκινο + χρυσή κορδέλα)
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import { sendPush } from '@/lib/push'
@@ -14,7 +14,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&am
 
 export type Campaign = {
   id: string; location_id: string | null; title: string; body: string | null
-  offer: { url?: string; cta?: string; preheader?: string; kicker?: string; headline?: string; bullets?: string[]; footnote?: string } | null
+  offer: { url?: string; cta?: string; preheader?: string; kicker?: string; headline?: string; bullets?: string[]; footnote?: string; theme?: string } | null
   segment: { all?: boolean; km?: number; days?: number; viewed_days?: number; booked?: boolean; favorite?: boolean; svc_like?: string; exclude_booked_since?: string; users?: { user_id: string; booking_ref?: string }[]; min_credit?: number; max_credit?: number; no_app?: boolean } | null
   channels: string[]; status: string; scheduled_at: string | null
 }
@@ -150,6 +150,7 @@ export function recipientsFor(people: Person[], channel: string): Person[] {
 
 export function campaignEmailHtml(c: Campaign, userId: string, url: string): string {
   const o = c.offer || {}
+  if (o.theme === 'xmas') return xmasEmailHtml(c, userId, url)
   const bullets = (o.bullets || []).map(b => `<tr><td style="padding:5px 0;vertical-align:top;width:22px;color:#19A8C7;font-weight:800;">✓</td><td style="padding:5px 0;color:#374151;font-size:14px;line-height:1.5;">${esc(b)}</td></tr>`).join('')
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#F7FAFC;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(o.preheader || '')}</div>
@@ -166,6 +167,30 @@ export function campaignEmailHtml(c: Campaign, userId: string, url: string): str
       ${o.footnote ? `<p style="margin:18px 0 0;color:#9AA3AF;font-size:12px;line-height:1.6;">${esc(o.footnote)}</p>` : ''}
     </div>
     <p style="margin:16px 0 0;color:#9AA3AF;font-size:11px;line-height:1.5;text-align:center;">Λαμβάνεις αυτό το email επειδή έχεις λογαριασμό στο Washio. Δεν θέλεις τέτοια μηνύματα; ${unsubFooterLink(userId)}.</p>
+  </div></body></html>`
+}
+
+/** Χριστουγεννιάτικο σχέδιο (ίδιο ύφος με το email δώρου, lib/gifts): κόκκινη κεφαλίδα, χρυσή κορδέλα, κόκκινο κουμπί. */
+function xmasEmailHtml(c: Campaign, userId: string, url: string): string {
+  const o = c.offer || {}
+  const bullets = (o.bullets || []).map(b => `<tr><td style="padding:5px 0;vertical-align:top;width:22px;color:#B91C1C;font-weight:800;">✓</td><td style="padding:5px 0;color:#374151;font-size:14px;line-height:1.5;">${esc(b)}</td></tr>`).join('')
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0B1324;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(o.preheader || '')}</div>
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px 14px;">
+    <div style="background:#B91C1C;background-image:linear-gradient(160deg,#C62828 0%,#7F1D1D 100%);border-radius:22px 22px 0 0;padding:26px 24px 24px;text-align:center;">
+      <img src="https://washio.gr/logo.png" alt="Washio" width="110" style="display:block;margin:0 auto 8px;" />
+      <p style="margin:0;color:#FDE68A;font-size:12px;font-weight:700;letter-spacing:2.4px;">❄ ${esc(o.kicker || 'ΚΑΛΑ ΧΡΙΣΤΟΥΓΕΝΝΑ')} ❄</p>
+      <div style="font-size:52px;line-height:1;margin:14px 0 4px;">🎁</div>
+    </div>
+    <div style="height:14px;background:#D4AF37;"></div>
+    <div style="background:#FFFFFF;border-radius:0 0 22px 22px;padding:26px 24px;">
+      <h1 style="margin:0 0 14px;color:#10182A;font-size:24px;line-height:1.25;font-weight:800;">${o.headline || esc(c.title)}</h1>
+      <p style="margin:0 0 16px;color:#4B5563;font-size:15px;line-height:1.6;">${esc(c.body || '')}</p>
+      ${bullets ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;border-collapse:collapse;">${bullets}</table>` : ''}
+      <a href="${esc(url)}" style="display:block;background:#B91C1C;color:#FFFFFF;text-align:center;padding:16px;border-radius:14px;text-decoration:none;font-size:16px;font-weight:700;">${esc(o.cta || 'Κάνε δώρο →')}</a>
+      ${o.footnote ? `<p style="margin:18px 0 0;color:#9AA3AF;font-size:12px;line-height:1.6;">${esc(o.footnote)}</p>` : ''}
+    </div>
+    <p style="margin:16px 0 0;color:#94A3B8;font-size:11px;line-height:1.5;text-align:center;">Λαμβάνεις αυτό το email επειδή έχεις λογαριασμό στο Washio. Δεν θέλεις τέτοια μηνύματα; ${unsubFooterLink(userId)}.</p>
   </div></body></html>`
 }
 

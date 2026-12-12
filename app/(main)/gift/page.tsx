@@ -1,16 +1,18 @@
 'use client'
 
 // Δώρο πλυσίματος — αρχική σελίδα: τι είναι, πώς δουλεύει → «Διάλεξε πλυντήριο» (χάρτης σε λειτουργία δώρου).
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, MapPin, MessageCircle, Send } from 'lucide-react'
 import { useSwipeBack } from '@/lib/useSwipeBack'
 import { GiftWrap, GiftCard } from '@/components/GiftWrap'
+import { funnel } from '@/lib/funnel'
 
 export default function GiftHome() {
   const router = useRouter()
   const goBack = useCallback(() => { if (window.history.length > 1) router.back(); else router.push('/') }, [router])
   useSwipeBack(goBack)
+  useEffect(() => { funnel('gift_view', { meta: { src: new URLSearchParams(window.location.search).get('c') || '' } }) }, [])
   const steps = [
     { icon: MapPin, h: 'Διάλεξε πλυντήριο και πλύσιμο', t: 'Από τον χάρτη, όπως για τον εαυτό σου.' },
     { icon: MessageCircle, h: 'Γράψε σε ποιον και μια ευχή', t: 'Κινητό ή email του φίλου σου, και ό,τι θες να του πεις.' },
