@@ -38,6 +38,8 @@ export async function POST(req: NextRequest) {
     const digits = phone.replace(/\D/g, '')
 
     if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'Το email δεν είναι σωστό.' }, { status: 400 })
+    // Δικό μας domain (π.χ. support@washio.gr): κανείς δεν φτιάχνει λογαριασμό με email του Washio από το checkout.
+    if (/@([a-z0-9-]+\.)*washio\.gr$/.test(email)) return NextResponse.json({ error: 'Γράψε το δικό σου email.' }, { status: 400 })
     // Όνομα ΠΡΟΑΙΡΕΤΙΚΟ (23/11): ο επισκέπτης δίνει μόνο κινητό + email.
     if (digits.length < 8 || !phoneOk(phone)) return NextResponse.json({ error: 'Γράψε σωστό κινητό (69x xxx xxxx).' }, { status: 400 })
 
