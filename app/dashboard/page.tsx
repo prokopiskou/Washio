@@ -723,6 +723,15 @@ export default function DashboardPage() {
     }
   }, [router])
 
+  // Κράτηση που «έγινε»: όχι ακυρωμένη / no-show και πέρασε η ώρα της (ή σημειώθηκε ολοκληρωμένη).
+  // Ίδιος κανόνας με τα «Έσοδα μήνα» — το status 'completed' σπάνια μπαίνει, οπότε δεν αρκεί μόνο του.
+  const isDone = (b: Booking) => b.status !== 'cancelled' && b.status !== 'no_show' && (b.status === 'completed'
+    || (!!b.slot_date && !!b.slot_start_time && Date.now() >= athensEpoch(b.slot_date, b.slot_start_time) + (Number(b.duration_minutes) || 30) * 60_000))
+  // Έσοδα πλυντηρίου ανά κράτηση: τιμή − κουπόνι (το κουπόνι το απορροφά το πλυντήριο).
+  // Πακέτο/δώρο: όλη η τιμή (το μέρος του δώρου το πληρώνει το Washio, τη διαφορά ο πελάτης).
+  const revOf = (b: Booking) => b.stripe_payment_status === 'pack' ? Math.max(0, Number(b.total_amount || 0))
+    : Math.max(0, Number(b.total_amount || 0) - (Number(b.coupon_amount) || 0))
+
   // Chart data based on period and metric
   const chartData = useMemo(() => {
     const now = new Date()
@@ -744,8 +753,8 @@ export default function DashboardPage() {
         if (!b.slot_date) return
         const point = points.find(p => p.dateStr === b.slot_date)
         if (!point) return
-        if (b.status !== 'cancelled') point.bookings++
-        if (b.status === 'completed') point.revenue += Math.max(0, Number(b.total_amount || 0) - (Number(b.coupon_amount) || 0))
+        if (b.status !== 'cancelled' && b.status !== 'no_show') point.bookings++
+        if (isDone(b)) point.revenue += revOf(b)
       })
       return points.map(({ label, revenue, bookings: bCount }) => ({ label, revenue, bookings: bCount }))
     }
@@ -758,14 +767,16 @@ export default function DashboardPage() {
     })
     bookings.forEach(b => {
       if (!b.slot_date) return
-      const d = new Date(b.slot_date)
-      const key = `${d.getFullYear()}-${d.getMonth()}`
+      // Από το string (YYYY-MM-DD), χωρίς μετατροπή ζώνης ώρας.
+      const [yy, mm] = b.slot_date.split('-').map(Number)
+      const key = `${yy}-${(mm || 1) - 1}`
       const point = points.find(p => p.key === key)
       if (!point) return
-      if (b.status !== 'cancelled') point.bookings++
-      if (b.status === 'completed') point.revenue += Math.max(0, Number(b.total_amount || 0) - (Number(b.coupon_amount) || 0))
+      if (b.status !== 'cancelled' && b.status !== 'no_show') point.bookings++
+      if (isDone(b)) point.revenue += revOf(b)
     })
     return points.map(({ label, revenue, bookings: bCount }) => ({ label, revenue, bookings: bCount }))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings, chartPeriod, dl])
 
   const avgRating = useMemo(() => {
@@ -1563,7 +1574,7 @@ export default function DashboardPage() {
                 {/* Big number + delta */}
                 <div className="flex items-baseline gap-2 mb-1">
                   <p className="text-[28px] font-bold tracking-tight text-gray-900">
-                    {chartMetric === 'revenue' ? `€${monthlyRevenue.toFixed(0)}` : monthlyBookings.length}
+                    {chartMetric === 'revenue' ? `€${chartData.reduce((a, p) => a + p.revenue, 0).toFixed(0)}` : chartData.reduce((a, p) => a + p.bookings, 0)}
                   </p>
                 </div>
                 <p className="text-[11px] text-gray-400 mb-3">
@@ -1579,7 +1590,7 @@ export default function DashboardPage() {
                       <YAxis tick={{ fontSize: 10 }}
                         tickFormatter={chartMetric === 'revenue' ? (v) => `€${v}` : undefined} />
                       <Tooltip
-                        formatter={(value: any) => chartMetric === 'revenue' ? [`€${value}`, t('Έσοδα')] : [value, t('Κρατήσεις')]} />
+                        formatter={(value: any) => chartMetric === 'revenue' ? [`€${Number(value).toFixed(2).replace(/\.00$/, '')}`, t('Έσοδα')] : [value, t('Κρατήσεις')]} />
                       <Line
                         type="monotone"
                         dataKey={chartMetric}
