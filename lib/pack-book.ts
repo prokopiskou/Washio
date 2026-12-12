@@ -11,7 +11,7 @@ import { sendOwnerBookingEmail } from '@/lib/owner-notify'
 import { notifyAdminNewBooking } from '@/lib/admin-notify'
 import { checkinCode } from '@/lib/checkin'
 import { alertCritical } from '@/lib/alert'
-import { ownedPacks, packMismatch } from '@/lib/pack-booking'
+import { ownedPacks, packMismatch, isSuv } from '@/lib/pack-booking'
 
 const MONTHS = ['Ιαν', 'Φεβ', 'Μαρ', 'Απρ', 'Μαΐ', 'Ιουν', 'Ιουλ', 'Αυγ', 'Σεπ', 'Οκτ', 'Νοε', 'Δεκ']
 
@@ -36,11 +36,17 @@ export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Pro
   if (why) return { ok: false, error: why, status: 409 }
 
   const [{ data: svc }, availability] = await Promise.all([
-    admin.from('services').select('id, name, duration_minutes').eq('id', b.serviceId).eq('location_id', b.locationId).eq('is_active', true).maybeSingle(),
+    admin.from('services').select('id, name, duration_minutes, price, price_suv').eq('id', b.serviceId).eq('location_id', b.locationId).eq('is_active', true).maybeSingle(),
     checkSlotAvailability(admin, { locationId: b.locationId, serviceId: b.serviceId, slotDate: b.slotDate, slotStartTime: b.slotStartTime }),
   ])
   if (!svc) return { ok: false, error: 'Άκυρη υπηρεσία', status: 400 }
   if (!availability.ok) return { ok: false, error: availability.error || 'Η ώρα δεν είναι πλέον διαθέσιμη', status: 409, slotFull: true }
+
+  // Ανοιχτό δώρο (lib/gifts): καλύπτει έως giftValue· διαφορά (π.χ. SUV ή ακριβότερο πλυντήριο) → πληρώνεται στο κατάστημα.
+  const full = isSuv(b.vehicleType) && Number(svc.price_suv) > 0 ? Number(svc.price_suv) : Number(svc.price) || 0
+  const covered = pack.giftValue ? +Math.min(full || pack.giftValue, pack.giftValue).toFixed(2) : pack.perWash
+  const due = pack.giftValue ? Math.max(0, +(full - covered).toFixed(2)) : 0
+  const bookTotal = pack.giftValue ? (full || covered) : pack.perWash
 
   const bookingRef = b.bookingRef || 'WS-' + Math.random().toString(16).slice(2, 10).toUpperCase()
   const inserted = await insertBookingAtomic(admin, {
@@ -50,7 +56,8 @@ export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Pro
     user_id: b.userId, location_id: b.locationId, service_id: b.serviceId, slot_id: null,
     slot_date: b.slotDate, slot_start_time: b.slotStartTime,
     car_plate: b.carPlate || null,
-    total_amount: pack.perWash, service_price: pack.perWash, addons: [], coupon_amount: 0,
+    // coupon_amount σε κράτηση πακέτου = ό,τι καλύπτει το δώρο, ΜΟΝΟ όταν υπάρχει διαφορά προς είσπραξη (dashboard: «Εισπράττεις τη διαφορά»).
+    total_amount: bookTotal, service_price: bookTotal, addons: [], coupon_amount: due > 0 ? covered : 0,
     platform_fee: 0, // η προμήθεια χρεώθηκε στην αγορά του πακέτου
     stripe_payment_intent_id: null, stripe_payment_status: 'pack',
     paid_at: new Date().toISOString(), status: 'confirmed',
@@ -69,6 +76,14 @@ export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Pro
     await alertCritical('Πακέτο: αποτυχία σύνδεσης κράτησης', `${bookingRef} · ${redErr.message}`)
     return { ok: false, error: 'Σφάλμα. Δοκίμασε ξανά.', status: 500 }
   }
+  // Ανοιχτό δώρο: το πλυντήριο πληρώνεται από το Washio ό,τι καλύπτει το δώρο (τιμή πακέτου = covered).
+  if (pack.giftValue) {
+    try {
+      const { data: lr } = await admin.from('locations').select('commission_rate').eq('id', b.locationId).maybeSingle()
+      const rate = Number(lr?.commission_rate ?? 10)
+      await admin.from('pack_purchases').update({ price: covered, platform_fee: +(covered * rate / 100).toFixed(2) }).eq('id', pack.id)
+    } catch { /* best-effort */ }
+  }
   try {
     const extra: Record<string, unknown> = { device_id: b.deviceId || null, client_ip: b.clientIp || null }
     if (b.carModel) extra.car_model = b.carModel
@@ -86,19 +101,19 @@ export async function bookWithPack(admin: SupabaseClient, b: PackBookInput): Pro
     if (await shouldNotifyOwnerNow(admin, b.locationId, b.slotDate)) {
       await sendPush((loc as { owner_id?: string } | null)?.owner_id, {
         title: isGift ? '🎁 Νέα κράτηση — ΔΩΡΟ (προπληρωμένο)' : '🎟 Νέα κράτηση — ΑΠΟ ΠΑΚΕΤΟ (προπληρωμένη)',
-        body: `Μην εισπράξεις τίποτα • ${svc.name} • ${d.getDate()} ${MONTHS[d.getMonth()]} ${b.slotStartTime.slice(0, 5)}${vehicleLine ? ' • ' + vehicleLine : ''}`,
+        body: `${due > 0 ? `Εισέπραξε ΜΟΝΟ τη διαφορά €${due.toFixed(2)}` : 'Μην εισπράξεις τίποτα'} • ${svc.name} • ${d.getDate()} ${MONTHS[d.getMonth()]} ${b.slotStartTime.slice(0, 5)}${vehicleLine ? ' • ' + vehicleLine : ''}`,
         url: `/dashboard?booking=${inserted.id}`,
       })
     }
     await sendOwnerBookingEmail(admin, {
       ownerId: (loc as { owner_id?: string } | null)?.owner_id, locationId: b.locationId, locationName: loc?.name,
-      bookingRef, serviceName: `${svc.name} · ${isGift ? '🎁 δώρο (προπληρωμένο)' : 'από πακέτο'}`, slotDate: b.slotDate, slotStartTime: b.slotStartTime, carPlate: vehicleLine,
-      total: pack.perWash, isCash: false, addons: [],
+      bookingRef, serviceName: `${svc.name} · ${isGift ? (due > 0 ? `🎁 δώρο · εισπράττεις μόνο τη διαφορά €${due.toFixed(2)}` : '🎁 δώρο (προπληρωμένο)') : 'από πακέτο'}`, slotDate: b.slotDate, slotStartTime: b.slotStartTime, carPlate: vehicleLine,
+      total: bookTotal, isCash: false, addons: [],
     })
   }
   await notifyAdminNewBooking({
     bookingRef, locationName: loc?.name || '—', serviceName: `${svc.name} (${isGift ? 'δώρο' : 'πακέτο'})`,
-    slotDate: b.slotDate, slotTime: b.slotStartTime, total: pack.perWash, coupon: 0, method: 'card', customerEmail: b.userEmail,
+    slotDate: b.slotDate, slotTime: b.slotStartTime, total: bookTotal, coupon: due > 0 ? covered : 0, method: 'card', customerEmail: b.userEmail,
   }).catch(() => {})
 
   return { ok: true, id: inserted.id, ref: bookingRef, checkin: checkinCode(bookingRef), left: pack.available - 1, packName: pack.name }

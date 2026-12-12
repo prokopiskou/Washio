@@ -510,7 +510,7 @@ function BookingPageContent() {
   const [vivaLoading, setVivaLoading] = useState(false)
   // ── Πακέτα (πλυντήρια με ραντεβού, lib/pack-booking) ──
   // owned: πακέτα του χρήστη για αυτή την υπηρεσία (reason = γιατί ΔΕΝ ταιριάζει) · offers: για την πρόταση.
-  type OwnedPackT = { id: string; name: string; available: number; reason: string | null; days?: string; expiresAt: string; serviceId?: string; upgrade?: boolean }
+  type OwnedPackT = { id: string; name: string; available: number; reason: string | null; days?: string; expiresAt: string; serviceId?: string; upgrade?: boolean; due?: number }
   type OfferPackT = { id: string; name: string; washes: number; price: number; perWash: number; single: number; save: number; serviceId?: string; serviceName?: string; upgrade?: boolean; fromName?: string; fromPrice?: number; validDays: number; days: string; fitsDate: boolean }
   const [packInfo, setPackInfo] = useState<{ owned: OwnedPackT[]; offers: OfferPackT[] } | null>(null)
   const [usePackId, setUsePackId] = useState<string | null>(null)
@@ -1826,7 +1826,8 @@ function BookingPageContent() {
                     <p className="text-[12px] text-gray-600 mt-0.5">{o.name} · έμειναν {o.available}{o.days ? ` · ${o.days}` : ''}</p>
                     {ok && o.upgrade && <p className="text-[12px] mt-0.5 font-semibold text-washio-navy">Το ραντεβού γίνεται {packInfo.offers.find(x => x.serviceId === o.serviceId)?.serviceName || 'η υπηρεσία του πακέτου'}.</p>}
                     {!ok && <p className="text-[12px] mt-1 font-medium text-amber-700">{o.reason || 'Τα πρόσθετα δεν περιλαμβάνονται στο πακέτο. Βγάλε τα πρόσθετα για να κλείσεις από το πακέτο.'}</p>}
-                    {active && <p className="text-[12px] mt-1 font-semibold" style={{ color: '#0F7A5C' }}>Δεν πληρώνεις τίποτα, ούτε στο πλυντήριο.</p>}
+                    {active && <p className="text-[12px] mt-1 font-semibold" style={{ color: '#0F7A5C' }}>{(o.due || 0) > 0 ? `Το δώρο καλύπτει τα 15€. Πληρώνεις μόνο τη διαφορά ${eur2(o.due || 0)} στο πλυντήριο.` : 'Δεν πληρώνεις τίποτα, ούτε στο πλυντήριο.'}</p>}
+                    {!active && ok && (o.due || 0) > 0 && <p className="text-[12px] mt-0.5 text-gray-600">Διαφορά {eur2(o.due || 0)} στο πλυντήριο</p>}
                   </button>
                 )
               })}

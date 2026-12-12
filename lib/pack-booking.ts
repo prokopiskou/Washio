@@ -15,6 +15,8 @@ export type OwnedPack = {
   id: string; name: string; left: number; available: number; total: number
   vehicleClass: 'car' | 'suv' | 'any'; dows: number[] | null; expiresAt: string
   serviceId: string; locationId: string; perWash: number
+  /** Ανοιχτό δώρο: αξία που καλύπτει (π.χ. 15€). Αν το πλύσιμο κοστίζει παραπάνω, τη διαφορά την πληρώνει ο πελάτης στο πλυντήριο. */
+  giftValue: number | null
 }
 
 export const DOW_LABEL = (dows: number[] | null | undefined): string => {
@@ -48,7 +50,7 @@ export function packMismatch(p: Pick<OwnedPack, 'vehicleClass' | 'dows' | 'expir
 /** Ενεργά πακέτα του χρήστη σε ένα πλυντήριο, με «διαθέσιμα» = υπόλοιπο − ανοιχτά ραντεβού. */
 export async function ownedPacks(admin: SupabaseClient, userId: string, locationId: string): Promise<OwnedPack[]> {
   const { data: pus } = await admin.from('pack_purchases')
-    .select('id, name, washes_left, washes_total, price, expires_at, status, vehicle_class, allowed_dows, service_id, location_id')
+    .select('id, name, washes_left, washes_total, price, expires_at, status, vehicle_class, allowed_dows, service_id, location_id, gift_value')
     .eq('user_id', userId).eq('location_id', locationId).eq('status', 'active')
     .gt('washes_left', 0).gt('expires_at', new Date().toISOString())
     .order('expires_at', { ascending: true })
@@ -72,6 +74,7 @@ export async function ownedPacks(admin: SupabaseClient, userId: string, location
       dows: (p.allowed_dows as number[] | null) || null,
       expiresAt: String(p.expires_at), serviceId: String(p.service_id), locationId: String(p.location_id),
       perWash: +(Number(p.price) / Math.max(1, Number(p.washes_total))).toFixed(2),
+      giftValue: Number(p.gift_value) > 0 ? Number(p.gift_value) : null,
     }
   })
 }

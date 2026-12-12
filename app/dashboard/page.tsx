@@ -1637,7 +1637,12 @@ export default function DashboardPage() {
               }
               if (b.stripe_payment_status === 'paid') return { bg: '#E7F6EF', fg: '#0F7A5C', label: t('💳 Πληρωμένη με κάρτα') }
               // Πλύσιμο από προπληρωμένο πακέτο (lib/packs) — δεν εισπράττεις τίποτα στο κατάστημα.
-              if (b.stripe_payment_status === 'pack') return { bg: '#E7F6EF', fg: '#0F7A5C', label: t('🎟 Πακέτο · προπληρωμένο') }
+              if (b.stripe_payment_status === 'pack') {
+                // Δώρο που δεν καλύπτει όλη την τιμή (π.χ. SUV): εισπράττεις μόνο τη διαφορά.
+                const cov = Number(b.coupon_amount) || 0, due = Math.max(0, Number(b.total_amount || 0) - cov)
+                if (cov > 0 && due > 0) return { bg: '#FFEDD5', fg: '#C2410C', label: `🎁 ${t('Δώρο')} · 💵 ${t('Εισπράττεις')} €${due.toFixed(2)} ${t('στο κατάστημα')}` }
+                return { bg: '#E7F6EF', fg: '#0F7A5C', label: t('🎟 Πακέτο · προπληρωμένο') }
+              }
               return null
             }
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { createClient as createServerClient } from '@/lib/supabase/server'
-import { claimGift, giftPublic, openGiftPlaces } from '@/lib/gifts'
+import { claimGift, giftPublic, openGiftPlaces, OPEN_GIFT_PRICE } from '@/lib/gifts'
 
 // GET  → δημόσια στοιχεία δώρου (χωρίς στοιχεία επικοινωνίας)
 // POST → παραλαβή από τον συνδεδεμένο χρήστη
@@ -17,7 +17,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ cod
   const { data: { user } } = await sb.auth.getUser()
   const { senderId, claimedBy, ...pub } = g
   const places = pub.open && !pub.claimed
-    ? (await openGiftPlaces(admin)).map(p => ({ id: p.locationId, name: p.name, address: p.address, lat: p.lat, lng: p.lng }))
+    ? (await openGiftPlaces(admin)).map(p => ({ id: p.locationId, name: p.name, address: p.address, lat: p.lat, lng: p.lng, extra: Math.max(0, +(p.listPrice - OPEN_GIFT_PRICE).toFixed(2)) }))
     : undefined
   return NextResponse.json({ ...pub, places, mine: !!user && claimedBy === user.id, isSender: !!user && senderId === user.id, signedIn: !!user })
 }

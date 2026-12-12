@@ -12,7 +12,7 @@ type G = {
   mine: boolean; isSender: boolean; signedIn: boolean
   open?: boolean; places?: Place[]
 }
-type Place = { id: string; name: string; address: string; lat: number | null; lng: number | null }
+type Place = { id: string; name: string; address: string; lat: number | null; lng: number | null; extra?: number }
 const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
   const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180
   const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2
@@ -149,6 +149,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
                 {g.open && (
                   <div className="mb-4">
                     <p className="text-[15px] font-semibold text-[#10182A]">Διάλεξε πλυντήριο</p>
+                    <p className="mt-0.5 text-[12px] text-gray-500">Το δώρο καλύπτει πλύσιμο μέσα & έξω έως 15€. Αν κοστίζει παραπάνω (π.χ. SUV), πληρώνεις μόνο τη διαφορά στο πλυντήριο.</p>
                     <div className="mt-2 flex gap-2">
                       <input value={q} onChange={e => setQ(e.target.value)} placeholder="Περιοχή ή όνομα…"
                         className="flex-1 rounded-[12px] border border-gray-200 px-3.5 py-2.5 text-[16px] text-[#10182A] outline-none focus:border-[#B91C1C]" />
@@ -164,6 +165,7 @@ export default function GiftOpenPage({ params }: { params: Promise<{ code: strin
                             <span className="block text-[15px] font-semibold text-[#10182A] truncate">{p.name}</span>
                             <span className="block text-[12px] text-gray-500 truncate">{p.address}</span>
                           </span>
+                          {(p.extra || 0) > 0 && <span className="shrink-0 text-[12px] font-semibold text-[#B7791F]">+{(p.extra || 0).toFixed(2).replace('.', ',')}€</span>}
                           {p.d != null && <span className="shrink-0 text-[12px] text-gray-500">{p.d < 10 ? p.d.toFixed(1).replace('.', ',') : Math.round(p.d)} km</span>}
                         </button>
                       ))}

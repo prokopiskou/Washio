@@ -15,7 +15,7 @@ export default function GiftHome() {
   useSwipeBack(goBack)
   useEffect(() => { funnel('gift_view', { meta: { src: new URLSearchParams(window.location.search).get('c') || '' } }) }, [])
   const steps = [
-    { icon: MapPin, h: 'Διαλέγει εκείνος πλυντήριο', t: 'Σε 45 πλυντήρια σε Αθήνα και Θεσσαλονίκη. Όποιο του βολεύει.' },
+    { icon: MapPin, h: 'Διαλέγει εκείνος πλυντήριο', t: 'Πάνω από 50 πλυντήρια σε Αθήνα και Θεσσαλονίκη. Για ΙΧ και SUV.' },
     { icon: MessageCircle, h: 'Γράψε σε ποιον και μια ευχή', t: 'Κινητό ή email του φίλου σου, και ό,τι θες να του πεις.' },
     { icon: Send, h: 'Το λαμβάνει αμέσως', t: 'SMS και email με το δώρο. Κλείνει ώρα όποτε θέλει και στο πλυντήριο δεν πληρώνει τίποτα.' },
   ]

@@ -199,18 +199,19 @@ export async function claimGift(admin: SupabaseClient, code: string, userId: str
   return { ok: true, locationId: g.location_id }
 }
 
-/** Πλυντήρια όπου εξαργυρώνεται το ανοιχτό δώρο: ενεργή υπηρεσία «Μέσα & Έξω» σταθερής τιμής ≤ €15 (ΙΧ). */
+/** Πλυντήρια όπου εξαργυρώνεται το ανοιχτό δώρο: ενεργή υπηρεσία «Μέσα & Έξω» σταθερής τιμής.
+ *  Το δώρο καλύπτει έως €15· αν κοστίζει παραπάνω (ακριβότερο πλυντήριο ή SUV), τη διαφορά την πληρώνει ο φίλος στο κατάστημα. */
 export async function openGiftPlaces(admin: SupabaseClient) {
   const { data } = await admin.from('services')
     .select('id, name, price, is_range, is_active, location_id, locations!inner(id, name, address, slug, is_active, lat, lng, commission_rate)')
-    .eq('is_active', true).gt('price', 0).lte('price', OPEN_GIFT_PRICE)
+    .eq('is_active', true).gt('price', 0)
   type L = { id: string; name: string; address: string | null; slug: string; is_active: boolean; lat: number | null; lng: number | null; commission_rate: number | null }
   const best = new Map<string, { locationId: string; serviceId: string; serviceName: string; listPrice: number; name: string; address: string; slug: string; lat: number | null; lng: number | null; rate: number }>()
   for (const r of (data || []) as unknown as { id: string; name: string; price: number; is_range: boolean | null; locations: L }[]) {
     const l = r.locations
     if (!l?.is_active || r.is_range || !OPEN_SVC_RE.test(String(r.name))) continue
     const cur = best.get(l.id)
-    if (cur && cur.listPrice >= Number(r.price)) continue // η ακριβότερη «Μέσα & Έξω» ≤ 15 (πιο πλήρης)
+    if (cur && cur.listPrice <= Number(r.price)) continue // η φθηνότερη «Μέσα & Έξω» του πλυντηρίου
     best.set(l.id, { locationId: l.id, serviceId: r.id, serviceName: String(r.name), listPrice: Number(r.price), name: String(l.name).trim(), address: String(l.address || '').trim(), slug: l.slug, lat: l.lat, lng: l.lng, rate: Number(l.commission_rate ?? 10) })
   }
   return [...best.values()].sort((a, b) => a.name.localeCompare(b.name, 'el'))
@@ -227,13 +228,15 @@ async function claimOpenGift(admin: SupabaseClient, g: GiftRow, userId: string, 
     location_id: place.locationId, service_id: place.serviceId, service_name: place.serviceName,
   }).eq('id', g.id).eq('status', 'paid').is('location_id', null).select('id')
   if (!upd || !upd.length) return { ok: false, error: 'Το δώρο έχει ήδη παραληφθεί' }
-  // Τιμή πακέτου = τιμή καταλόγου του πλυντηρίου (το πλυντήριο παίρνει όσο συνήθως)· η διαφορά ως τα €15 μένει στο Washio.
-  const price = Math.min(place.listPrice, Number(g.price) || OPEN_GIFT_PRICE)
+  // Τιμή πακέτου = ό,τι καλύπτει το δώρο (ως €15)· οριστικοποιείται στην κράτηση ανάλογα ΙΧ/SUV (lib/pack-book).
+  // Φθηνότερο πλυντήριο → το πλυντήριο παίρνει την τιμή του, η διαφορά ως τα €15 μένει στο Washio.
+  const value = Number(g.price) || OPEN_GIFT_PRICE
+  const price = Math.min(place.listPrice, value)
   const { data: ins, error } = await admin.from('pack_purchases').insert({
     user_id: userId, pack_id: null, location_id: place.locationId, service_id: place.serviceId,
     name: `🎁 Δώρο · ${place.serviceName}`, washes_total: 1, washes_left: 1, price,
     platform_fee: +(price * place.rate / 100).toFixed(2), expires_at: g.expires_at,
-    payment_intent_id: g.payment_intent_id, status: 'active', vehicle_class: 'car', allowed_dows: null,
+    payment_intent_id: g.payment_intent_id, status: 'active', vehicle_class: 'any', allowed_dows: null, gift_value: value,
   }).select('id').single()
   if (error || !ins) {
     console.error('open gift pack', error)

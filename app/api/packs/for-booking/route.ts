@@ -74,5 +74,12 @@ export async function GET(req: NextRequest) {
     // Και πακέτα άλλης υπηρεσίας (αναβάθμιση: έχει πακέτο Μέσα & Έξω, διάλεξε Έξω → κλείνει Μέσα & Έξω).
     .filter(p => p.serviceId === serviceId || offers.some(o => (o as { upgrade?: boolean }).upgrade && o.serviceId === p.serviceId))
     .map(p => ({ ...p, reason: /^\d{4}-\d{2}-\d{2}$/.test(slotDate) ? packMismatch(p, { locationId, serviceId: p.serviceId, slotDate, vehicleType }) : null, days: DOW_LABEL(p.dows), upgrade: p.serviceId !== serviceId }))
+  // Ανοιχτό δώρο: πόσο πληρώνει στο κατάστημα (διαφορά τιμής πάνω από την αξία του δώρου).
+  const giftSvcIds = [...new Set(owned.filter(o => o.giftValue).map(o => o.serviceId))]
+  if (giftSvcIds.length) {
+    const { data: sv } = await admin.from('services').select('id, price, price_suv').in('id', giftSvcIds)
+    const pr = new Map((sv || []).map(x => [x.id as string, suv && Number(x.price_suv) > 0 ? Number(x.price_suv) : Number(x.price) || 0]))
+    for (const o of owned as (typeof owned[number] & { due?: number })[]) if (o.giftValue) o.due = Math.max(0, +((pr.get(o.serviceId) || 0) - o.giftValue).toFixed(2))
+  }
   return NextResponse.json({ owned, offers }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
