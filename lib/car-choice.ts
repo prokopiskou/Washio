@@ -55,8 +55,10 @@ function readGarage(): CarChoice[] {
   if (raw === gcache.raw) return gcache.val
   let val: CarChoice[] = []
   try { val = raw ? (JSON.parse(raw) as CarChoice[]).filter(Boolean) : [] } catch { val = [] }
-  // Μετάβαση: παλιοί χρήστες με μία επιλογή → γίνεται το πρώτο όχημα
-  if (!val.length) { const c = read(); if (c) val = [c] }
+  // Μετάβαση: παλιοί χρήστες με μία επιλογή → γίνεται το πρώτο όχημα.
+  // ΜΟΝΟ όταν δεν υπάρχει καθόλου λίστα (raw null). Άδεια λίστα «[]» = ο χρήστης έσβησε το τελευταίο του
+  // όχημα → μένει άδεια (πριν «ξαναεμφανιζόταν» και δεν μπορούσε να το αφαιρέσει και να βάλει άλλο).
+  if (!val.length && raw === null) { const c = read(); if (c) val = [c] }
   gcache = { raw, val }
   return val
 }
@@ -66,17 +68,29 @@ function writeGarage(list: CarChoice[]) {
 }
 /** Προσθήκη (ή ενημέρωση) στα οχήματά μου + ενεργό. */
 export function addToGarage(c: CarChoice) {
+  // Ξαναπρόσθεσε κάτι που είχε αφαιρέσει → βγαίνει από τη λίστα αφαιρεμένων.
+  try { const k = choiceKey(c); const r = readRemoved(); if (r.includes(k)) localStorage.setItem(RKEY, JSON.stringify(r.filter(x => x !== k))) } catch { /* ignore */ }
   const list = readGarage()
   const i = list.findIndex(x => choiceKey(x) === choiceKey(c))
   // Υπάρχει ήδη → ίδια θέση (σταθερή σειρά στα κουμπιά) · νέο → στο τέλος
   writeGarage(i >= 0 ? list.map((x, k) => k === i ? c : x) : [...list, c])
   setCarChoice(c)
 }
+// Οχήματα που ο χρήστης αφαίρεσε: δεν ξαναμπαίνουν από τα αποθηκευμένα του λογαριασμού (vehicles) σε κάθε φόρτωση.
+const RKEY = 'washio_garage_removed_v1'
+function readRemoved(): string[] {
+  try { return JSON.parse(localStorage.getItem(RKEY) || '[]') as string[] } catch { return [] }
+}
 export function removeFromGarage(c: CarChoice) {
-  const list = readGarage().filter(x => choiceKey(x) !== choiceKey(c))
-  writeGarage(list)
+  const k = choiceKey(c)
+  const list = readGarage().filter(x => choiceKey(x) !== k)
+  try { localStorage.setItem(RKEY, JSON.stringify([...new Set([...readRemoved(), k])].slice(-20))) } catch { /* ignore */ }
+  // Πρώτα η ενεργή επιλογή, μετά η λίστα (αλλιώς για μια στιγμή η λίστα «ξαναγέμιζε» από την παλιά επιλογή).
   const cur = read()
-  if (cur && choiceKey(cur) === choiceKey(c)) setCarChoice(list[0] || null)
+  if (cur && choiceKey(cur) === k) {
+    try { if (list[0]) localStorage.setItem(KEY, JSON.stringify(list[0])); else localStorage.removeItem(KEY) } catch { /* ignore */ }
+  }
+  writeGarage(list)
 }
 export function useGarage(): CarChoice[] {
   return useSyncExternalStore(subscribe, readGarage, () => gcache.val)
@@ -100,7 +114,9 @@ export function useCarChoice(): [CarChoice | null, (c: CarChoice | null) => void
       const { data, error } = await sb.from('vehicles').select('type, car_model, is_primary').eq('user_id', session.user.id)
         .order('is_primary', { ascending: false }).order('created_at', { ascending: false }).limit(8)
       if (error || !data?.length) return
-      const saved = (data as { type?: string; car_model?: string | null }[]).map(choiceFromVehicle).filter(Boolean) as CarChoice[]
+      const removed = new Set(readRemoved())
+      const saved = ((data as { type?: string; car_model?: string | null }[]).map(choiceFromVehicle).filter(Boolean) as CarChoice[])
+        .filter(c => !removed.has(choiceKey(c)))
       if (!saved.length) return
       const have = readGarage()
       const merged = [...have, ...saved.filter(s => !have.some(h => choiceKey(h) === choiceKey(s)))]
@@ -108,6 +124,12 @@ export function useCarChoice(): [CarChoice | null, (c: CarChoice | null) => void
       if (!read()) setCarChoice(merged[0])
     })().catch(() => {})
   }, [])
+  // Έχει οχήματα αλλά κανένα επιλεγμένο (π.χ. ένα μόνο όχημα) → επιλέγεται αυτόματα το πρώτο.
+  // Πριν: έβλεπε το όχημά του αλλά όχι επιλεγμένο, και ο χάρτης δεν έδειχνε υπηρεσίες.
+  const garage = useGarage()
+  useEffect(() => {
+    if (!choice && garage.length) setCarChoice(garage[0])
+  }, [choice, garage])
   // Κάθε επιλογή μπαίνει και στα οχήματά μου (δεν χάνεται το προηγούμενο).
   const set = (c: CarChoice | null) => { if (c) addToGarage(c); else setCarChoice(null) }
   return [choice, set]
