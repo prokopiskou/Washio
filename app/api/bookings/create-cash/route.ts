@@ -24,6 +24,7 @@ import { platformFeeFor, addonsTotalOf } from '@/lib/commission'
 import { checkinEmailBlock } from '@/lib/checkin'
 import { sizeOfModel } from '@/lib/car-models'
 import { guardIdentity, guardCashBooking } from '@/lib/booking-guard'
+import { phoneCodeRequirement } from '@/lib/phone-verify'
 
 // Κράτηση με ΜΕΤΡΗΤΑ στο κατάστημα — δεν περνάει από Stripe.
 // Το ραντεβού δημιουργείται κατευθείαν (pay_at_venue). Το platform_fee
@@ -257,6 +258,10 @@ export async function POST(req: NextRequest) {
     // Νέος λογαριασμός χωρίς πλύσιμο: έως 1 ανοιχτό ραντεβού με μετρητά (+ alert για ακριβά).
     const cashGuard = await guardCashBooking(admin, user, { amount, slot: `${slotDate} ${slotStartTime}` })
     if (!cashGuard.ok) return NextResponse.json({ error: cashGuard.error }, { status: cashGuard.status })
+    // Πρώτη κράτηση με μετρητά: επιβεβαίωση κινητού με κωδικό SMS (παράθυρο στο checkout → ξαναστέλνει).
+    const need = await phoneCodeRequirement(admin, user)
+    if (need?.reason === 'foreign') return NextResponse.json({ error: 'Για την πρώτη σου κράτηση με ξένο κινητό, πλήρωσε με κάρτα.' }, { status: 409 })
+    if (need) return NextResponse.json({ needPhoneCode: true, masked: need.masked }, { status: 428 })
 
     // Προμήθεια: ποσοστό του πλυντηρίου (όπως η κάρτα). Με τη συμφωνία κουπονιού (lib/commission)
     // μηδέν ΜΟΝΟ στο πλύσιμο — τα extras έχουν κανονική προμήθεια.

@@ -485,6 +485,12 @@ function BookingPageContent() {
   const [selectedAddons, setSelectedAddons] = useState<string[]>([])
   // Υπενθύμιση φαρμακείου (νόμος: νέο φαρμακείο υποχρεωτικό από 1/1/2027) στο τελευταίο βήμα — μία φορά.
   const [kitModal, setKitModal] = useState<null | 'cash' | 'card'>(null)
+  // Πρώτη κράτηση με μετρητά: κωδικός SMS στο κινητό (lib/phone-verify) → μετά ξαναστέλνει την κράτηση.
+  const [phoneCode, setPhoneCode] = useState<null | { masked: string }>(null)
+  const [pcValue, setPcValue] = useState('')
+  const [pcBusy, setPcBusy] = useState(false)
+  const [pcErr, setPcErr] = useState('')
+  const [pcCooldown, setPcCooldown] = useState(0)
   const kitAskedRef = useRef(false)
   const [kitResume, setKitResume] = useState<null | 'cash' | 'card'>(null)
   // Έχει ήδη ενεργό ραντεβού στο ίδιο πλυντήριο/υπηρεσία → «Μετέφερέ το εδώ» αντί για νέα κράτηση + ακύρωση.
@@ -1357,6 +1363,15 @@ function BookingPageContent() {
         }),
       })
       const data = await res.json()
+      if (res.status === 428 && data.needPhoneCode) {
+        // Επιβεβαίωση κινητού: παράθυρο με κωδικό SMS. Η κράτηση ξαναστέλνεται μόλις μπει σωστός κωδικός.
+        setCashLoading(false)
+        setPcValue(''); setPcErr('')
+        setPhoneCode({ masked: String(data.masked || '') })
+        funnel('phone_code_open', { locationId })
+        void sendPhoneCode()
+        return
+      }
       if (!res.ok || !data.bookingRef) {
         errorHaptic()
         alert(data.error || t.couldNotBook)
@@ -1376,6 +1391,31 @@ function BookingPageContent() {
       alert(t.somethingWrong)
       setCashLoading(false)
     }
+  }
+
+  const sendPhoneCode = async () => {
+    setPcErr(''); setPcCooldown(60)
+    const r = await fetch('/api/phone/code', { method: 'POST' }).catch(() => null)
+    const d = r ? await r.json().catch(() => ({})) : {}
+    if (!r || !r.ok) { setPcErr(d.error || t.somethingWrong); setPcCooldown(0); return }
+    if (d.masked) setPhoneCode({ masked: String(d.masked) })
+  }
+  useEffect(() => {
+    if (!phoneCode || pcCooldown <= 0) return
+    const tm = window.setTimeout(() => setPcCooldown(c => c - 1), 1000)
+    return () => window.clearTimeout(tm)
+  }, [phoneCode, pcCooldown])
+  const verifyPhoneCode = async () => {
+    const code = pcValue.replace(/\D/g, '')
+    if (code.length !== 6 || pcBusy) return
+    setPcBusy(true); setPcErr('')
+    const r = await fetch('/api/phone/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) }).catch(() => null)
+    const d = r ? await r.json().catch(() => ({})) : {}
+    setPcBusy(false)
+    if (!r || !r.ok) { errorHaptic(); setPcErr(d.error || t.somethingWrong); return }
+    funnel('phone_code_ok', { locationId })
+    setPhoneCode(null)
+    void handleCashBooking()
   }
 
   useEffect(() => {
@@ -1932,6 +1972,37 @@ function BookingPageContent() {
           )}
           </div>
         </div>
+
+        {/* Επιβεβαίωση κινητού (πρώτη κράτηση με μετρητά) — κωδικός SMS */}
+        {phoneCode && (
+          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/40" onClick={() => setPhoneCode(null)}>
+            <div className="w-full max-w-md rounded-t-[24px] bg-white px-5 pt-5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 20px)' }} onClick={e => e.stopPropagation()}>
+              <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-gray-200" />
+              <p className="text-[28px] leading-none">📱</p>
+              <h3 className="mt-2 text-[18px] font-bold text-washio-navy">Επιβεβαίωσε το κινητό σου</h3>
+              <p className="mt-1.5 text-[14px] leading-snug text-gray-600">
+                Στείλαμε κωδικό 6 ψηφίων με SMS{phoneCode.masked ? <> στο <b>{phoneCode.masked}</b></> : ''}. Γράψ’ τον για να κλείσει το ραντεβού σου.
+              </p>
+              <input value={pcValue} onChange={e => { setPcValue(e.target.value.replace(/\D/g, '').slice(0, 6)); setPcErr('') }}
+                onKeyDown={e => { if (e.key === 'Enter') void verifyPhoneCode() }}
+                inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" autoFocus
+                className="mt-4 w-full rounded-2xl border border-gray-200 px-4 py-3.5 text-center text-[24px] font-bold tracking-[10px] text-washio-navy outline-none focus:border-[#19A8C7]" />
+              {pcErr && <p className="mt-2 text-[13px] text-red-600">{pcErr}</p>}
+              <button onClick={() => void verifyPhoneCode()} disabled={pcBusy || pcValue.length !== 6}
+                className="mt-4 w-full rounded-2xl text-white text-[15px] font-semibold disabled:opacity-50" style={{ height: 52, background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)' }}>
+                {pcBusy ? '…' : 'Επιβεβαίωση και κράτηση'}
+              </button>
+              <div className="mt-2 flex items-center justify-between">
+                <button onClick={() => { if (pcCooldown <= 0) void sendPhoneCode() }} disabled={pcCooldown > 0}
+                  className="h-11 text-[13px] font-semibold text-[#078EAD] disabled:text-gray-400">
+                  {pcCooldown > 0 ? `Ξαναστείλε σε ${pcCooldown}''` : 'Ξαναστείλε κωδικό'}
+                </button>
+                <button onClick={() => setPhoneCode(null)} className="h-11 text-[13px] font-medium text-gray-500">Άλλαξε κινητό</button>
+              </div>
+              <p className="mt-1 text-[11.5px] text-gray-400">Μόνο την πρώτη φορά. Προστατεύει τα πλυντήρια από ψεύτικες κρατήσεις.</p>
+            </div>
+          </div>
+        )}
 
         {/* Υπενθύμιση φαρμακείου (νόμος 1/1/2027) — ένα κλικ = μπαίνει στο καλάθι, συνεχίζει με το νέο ποσό. */}
         {kitModal && firstAid && (
