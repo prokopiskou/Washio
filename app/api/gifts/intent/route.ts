@@ -3,6 +3,8 @@ import Stripe from 'stripe'
 import { createClient } from '@supabase/supabase-js'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { greekMobile } from '@/lib/phone'
+import { guardIdentity } from '@/lib/booking-guard'
+import { ipFrom } from '@/lib/throttle'
 import { cleanMsg, cleanText, giftPriceOf, newGiftCode, GIFT_VALID_DAYS, OPEN_GIFT_NAME, OPEN_GIFT_PRICE } from '@/lib/gifts'
 
 // POST { locationId, serviceId, vehicleClass, senderName, recipientName, recipientPhone, recipientEmail, message }
@@ -15,6 +17,8 @@ export async function POST(req: NextRequest) {
   const sb = await createServerClient()
   const { data: { user } } = await sb.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Απαιτείται σύνδεση' }, { status: 401 })
+  const idGuard = await guardIdentity(admin, user, { deviceId: (req.cookies.get('ws_dev')?.value || '').slice(0, 64) || null, ip: ipFrom(req) || null })
+  if (!idGuard.ok) return NextResponse.json({ error: idGuard.error }, { status: idGuard.status })
   const b = await req.json().catch(() => ({})) as Record<string, unknown>
 
   const vclass: 'car' | 'suv' = b.vehicleClass === 'suv' ? 'suv' : 'car'

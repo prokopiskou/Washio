@@ -20,6 +20,7 @@ import { couponAllowedAt } from '@/lib/coupon-locations'
 import { loyaltyDiscountFor } from '@/lib/loyalty'
 import { adConsentFrom } from '@/lib/consent-server'
 import { sizeOfModel } from '@/lib/car-models'
+import { guardIdentity } from '@/lib/booking-guard'
 
 // Service-role client μόνο για server-side reads (τιμές, διαθεσιμότητα) — δεν αγγίζει input χρήστη.
 const admin = createClient(
@@ -65,6 +66,8 @@ export async function prepareBookingCharge<T = undefined>(
   const supabase = await createServerClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Απαιτείται σύνδεση', status: 401 }
+  const idGuard = await guardIdentity(admin, user, { deviceId: (req.cookies.get('ws_dev')?.value || '').slice(0, 64) || null, ip: ipFrom(req) || null })
+  if (!idGuard.ok) return { ok: false, error: idGuard.error, status: idGuard.status }
   if (!serviceId || !locationId || !slotDate || !slotStartTime) return { ok: false, error: 'Λείπουν στοιχεία κράτησης', status: 400 }
 
   // ΠΑΡΑΛΛΗΛΑ: τιμή, addons, διαθεσιμότητα (+ ό,τι χρειάζεται ο πάροχος, π.χ. Stripe customer).

@@ -5,6 +5,7 @@ import { ipFrom, isThrottled } from '@/lib/throttle'
 import { sizeOfModel } from '@/lib/car-models'
 import { alertCritical } from '@/lib/alert'
 import { bookWithPack } from '@/lib/pack-book'
+import { guardIdentity } from '@/lib/booking-guard'
 
 // ============================================================
 // Ραντεβού «Από πακέτο» (πλυντήρια με ραντεβού, π.χ. AS Wash). Καμία πληρωμή — το πλύσιμο
@@ -27,6 +28,8 @@ export async function POST(req: NextRequest) {
     if (await isThrottled('pack:u:' + user.id, 10, 60 * 60 * 1000) || await isThrottled('pack:ip:' + ipFrom(req), 30, 60 * 60 * 1000)) {
       return NextResponse.json({ error: 'Πολλές κρατήσεις σε λίγο χρόνο. Δοκίμασε αργότερα.' }, { status: 429 })
     }
+    const idGuard = await guardIdentity(admin, user, { deviceId: (req.cookies.get('ws_dev')?.value || '').slice(0, 64) || null, ip: ipFrom(req) || null })
+    if (!idGuard.ok) return NextResponse.json({ error: idGuard.error }, { status: idGuard.status })
     if (!body.purchaseId || !body.serviceId || !body.locationId || !/^\d{4}-\d{2}-\d{2}$/.test(slotDate) || !body.slotStartTime) {
       return NextResponse.json({ error: 'Λείπουν στοιχεία κράτησης' }, { status: 400 })
     }

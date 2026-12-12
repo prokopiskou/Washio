@@ -23,6 +23,7 @@ import { loyaltyDiscountFor } from '@/lib/loyalty'
 import { platformFeeFor, addonsTotalOf } from '@/lib/commission'
 import { checkinEmailBlock } from '@/lib/checkin'
 import { sizeOfModel } from '@/lib/car-models'
+import { guardIdentity, guardCashBooking } from '@/lib/booking-guard'
 
 // Κράτηση με ΜΕΤΡΗΤΑ στο κατάστημα — δεν περνάει από Stripe.
 // Το ραντεβού δημιουργείται κατευθείαν (pay_at_venue). Το platform_fee
@@ -118,6 +119,9 @@ export async function POST(req: NextRequest) {
     if (await isThrottled('cash:u:' + user.id, 10, 60 * 60 * 1000) || await isThrottled('cash:ip:' + ipFrom(req), 30, 60 * 60 * 1000)) {
       return NextResponse.json({ error: 'Πολλές κρατήσεις σε λίγο χρόνο. Δοκίμασε αργότερα.' }, { status: 429 })
     }
+    // Λίστα αποκλεισμού + ύποπτα email (lib/booking-guard).
+    const idGuard = await guardIdentity(admin, user, { deviceId: (req.cookies.get('ws_dev')?.value || '').slice(0, 64) || null, ip: ipFrom(req) || null })
+    if (!idGuard.ok) return NextResponse.json({ error: idGuard.error }, { status: idGuard.status })
 
     if (!serviceId || !locationId || !slotDate || !slotStartTime) {
       return NextResponse.json({ error: 'Λείπουν στοιχεία κράτησης' }, { status: 400 })
@@ -250,6 +254,9 @@ export async function POST(req: NextRequest) {
       couponAmount = computeRedeemable(Number(prof?.referral_credit) || 0, amount)
     }
     const payable = +(amount - couponAmount).toFixed(2)
+    // Νέος λογαριασμός χωρίς πλύσιμο: έως 1 ανοιχτό ραντεβού με μετρητά (+ alert για ακριβά).
+    const cashGuard = await guardCashBooking(admin, user, { amount, slot: `${slotDate} ${slotStartTime}` })
+    if (!cashGuard.ok) return NextResponse.json({ error: cashGuard.error }, { status: cashGuard.status })
 
     // Προμήθεια: ποσοστό του πλυντηρίου (όπως η κάρτα). Με τη συμφωνία κουπονιού (lib/commission)
     // μηδέν ΜΟΝΟ στο πλύσιμο — τα extras έχουν κανονική προμήθεια.
