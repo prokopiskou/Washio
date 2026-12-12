@@ -8,12 +8,16 @@ import { firstNameVocative } from '@/lib/greek-name'
 
 export const GIFT_VALID_DAYS = 61 // 2 μήνες
 export const GIFT_MSG_MAX = 300
+// «Ανοιχτό» δώρο: Μέσα & Έξω σε όποιο πλυντήριο θέλει ο παραλήπτης (supabase/gift_open.sql).
+export const OPEN_GIFT_PRICE = 15
+export const OPEN_GIFT_NAME = 'Πλύσιμο Μέσα & Έξω'
+export const OPEN_SVC_RE = /(μ[εέ]σα.*[εέ]ξω|[εέ]ξω.*μ[εέ]σα|εσωτ.*εξωτ|εξωτ.*εσωτ)/i
 const SITE = 'https://www.washio.gr'
 
 export type GiftRow = {
   id: string; code: string; sender_user_id: string; sender_name: string
   recipient_name: string; recipient_phone: string | null; recipient_email: string | null; message: string | null
-  location_id: string; service_id: string; service_name: string; vehicle_class: string; price: number
+  location_id: string | null; service_id: string | null; kind?: string | null; service_name: string; vehicle_class: string; price: number
   payment_intent_id: string | null; purchase_id: string | null; status: string; expires_at: string | null
   notified_sms_at: string | null; notified_email_at: string | null; sender_notified_at?: string | null; claimed_by: string | null; claimed_at: string | null; created_at: string
 }
@@ -52,7 +56,7 @@ export async function fulfillGiftIntent(admin: SupabaseClient, pi: Stripe.Paymen
     purchaseId = (ex?.id as string) || null
   }
   const expires = gift.expires_at || new Date(Date.now() + GIFT_VALID_DAYS * 864e5).toISOString()
-  if (!purchaseId) {
+  if (!purchaseId && gift.kind !== 'open' && gift.location_id && gift.service_id) {
     const { data: loc } = await admin.from('locations').select('commission_rate').eq('id', gift.location_id).maybeSingle()
     const rate = Number(loc?.commission_rate ?? 10)
     const price = (Number(pi.amount_received || pi.amount) || 0) / 100 || Number(gift.price)
@@ -77,7 +81,8 @@ export async function fulfillGiftIntent(admin: SupabaseClient, pi: Stripe.Paymen
   return { ok: true, giftId: gift.id }
 }
 
-async function locInfo(admin: SupabaseClient, id: string) {
+async function locInfo(admin: SupabaseClient, id: string | null) {
+  if (!id) return { name: '', address: '', slug: '' }
   const { data } = await admin.from('locations').select('name, address, slug').eq('id', id).maybeSingle()
   return { name: String(data?.name || '').trim(), address: String(data?.address || '').trim(), slug: String(data?.slug || '') }
 }
@@ -91,7 +96,7 @@ export async function notifyGift(admin: SupabaseClient, gift: GiftRow) {
   const first = gift.sender_name.split(' ')[0] || gift.sender_name
 
   if (gift.recipient_phone && !gift.notified_sms_at) {
-    const r = await sendSms(gift.recipient_phone, smsText(`${first} σου έκανε δώρο ένα πλύσιμο αυτοκινήτου στο ${loc.name}! Δες το δώρο σου: ${url}`))
+    const r = await sendSms(gift.recipient_phone, smsText(`${first} σου έκανε δώρο ένα πλύσιμο αυτοκινήτου${loc.name ? ` στο ${loc.name}` : ', σε όποιο πλυντήριο θέλεις'}! Δες το δώρο σου: ${url}`))
     if (r.ok) await admin.from('gifts').update({ notified_sms_at: new Date().toISOString() }).eq('id', gift.id).is('notified_sms_at', null)
     else console.warn('gift sms', r)
   }
@@ -131,7 +136,7 @@ function summaryTable(gift: GiftRow, loc: { name: string; address: string }) {
   const row = (k: string, v: string) => `<tr><td style="padding:7px 0;color:#64748B;font-size:14px;">${k}</td><td style="padding:7px 0;text-align:right;font-size:14px;font-weight:600;color:#10182A;">${v}</td></tr>`
   return `<table role="presentation" style="width:100%;border-collapse:collapse;">
     ${row('Πλύσιμο', escapeHtml(gift.service_name) + (gift.vehicle_class === 'suv' ? ' · SUV' : ''))}
-    ${row('Πλυντήριο', escapeHtml(loc.name))}
+    ${row('Πλυντήριο', loc.name ? escapeHtml(loc.name) : 'Όποιο θέλεις (το διαλέγεις εσύ)')}
     ${loc.address ? row('Διεύθυνση', escapeHtml(loc.address)) : ''}
     ${gift.expires_at ? row('Ισχύει έως', greekDate(gift.expires_at)) : ''}
   </table>`
@@ -174,21 +179,67 @@ export async function giftPublic(admin: SupabaseClient, code: string) {
   return {
     code: g.code, senderName: g.sender_name, recipientName: g.recipient_name, recipientVocative: firstNameVocative(g.recipient_name) || g.recipient_name, message: g.message || '',
     serviceName: g.service_name, vehicleClass: g.vehicle_class, location: loc.name, address: loc.address, slug: loc.slug,
-    locationId: g.location_id, expiresAt: g.expires_at, claimed: g.status === 'claimed', claimedBy: g.claimed_by, senderId: g.sender_user_id,
+    open: !g.location_id, locationId: g.location_id, expiresAt: g.expires_at, claimed: g.status === 'claimed', claimedBy: g.claimed_by, senderId: g.sender_user_id,
   }
 }
 
 /** Παραλαβή: το πακέτο 1 πλυσίματος περνά στον λογαριασμό του φίλου. */
-export async function claimGift(admin: SupabaseClient, code: string, userId: string): Promise<{ ok: boolean; error?: string; locationId?: string; already?: boolean }> {
+export async function claimGift(admin: SupabaseClient, code: string, userId: string, pickLocationId?: string | null): Promise<{ ok: boolean; error?: string; locationId?: string | null; already?: boolean; needLocation?: boolean }> {
   const { data } = await admin.from('gifts').select('*').eq('code', code.toUpperCase()).maybeSingle()
   const g = data as GiftRow | null
   if (!g || g.status === 'pending' || g.status === 'refunded') return { ok: false, error: 'Το δώρο δεν βρέθηκε' }
   if (g.status === 'claimed') return g.claimed_by === userId ? { ok: true, already: true, locationId: g.location_id } : { ok: false, error: 'Το δώρο έχει ήδη παραληφθεί' }
   if (g.sender_user_id === userId) return { ok: false, error: 'Αυτό είναι το δώρο που έστειλες. Το παραλαμβάνει ο/η ' + g.recipient_name + ' από το link που του στείλαμε.' }
+  if (!g.location_id) return claimOpenGift(admin, g, userId, pickLocationId)
   if (!g.purchase_id) return { ok: false, error: 'Το δώρο ετοιμάζεται — δοκίμασε σε λίγο' }
   const { data: upd } = await admin.from('gifts').update({ status: 'claimed', claimed_by: userId, claimed_at: new Date().toISOString() })
     .eq('id', g.id).eq('status', 'paid').select('id')
   if (!upd || !upd.length) return { ok: false, error: 'Το δώρο έχει ήδη παραληφθεί' }
   await admin.from('pack_purchases').update({ user_id: userId, status: 'active' }).eq('id', g.purchase_id).eq('status', 'gift')
   return { ok: true, locationId: g.location_id }
+}
+
+/** Πλυντήρια όπου εξαργυρώνεται το ανοιχτό δώρο: ενεργή υπηρεσία «Μέσα & Έξω» σταθερής τιμής ≤ €15 (ΙΧ). */
+export async function openGiftPlaces(admin: SupabaseClient) {
+  const { data } = await admin.from('services')
+    .select('id, name, price, is_range, is_active, location_id, locations!inner(id, name, address, slug, is_active, lat, lng, commission_rate)')
+    .eq('is_active', true).gt('price', 0).lte('price', OPEN_GIFT_PRICE)
+  type L = { id: string; name: string; address: string | null; slug: string; is_active: boolean; lat: number | null; lng: number | null; commission_rate: number | null }
+  const best = new Map<string, { locationId: string; serviceId: string; serviceName: string; listPrice: number; name: string; address: string; slug: string; lat: number | null; lng: number | null; rate: number }>()
+  for (const r of (data || []) as unknown as { id: string; name: string; price: number; is_range: boolean | null; locations: L }[]) {
+    const l = r.locations
+    if (!l?.is_active || r.is_range || !OPEN_SVC_RE.test(String(r.name))) continue
+    const cur = best.get(l.id)
+    if (cur && cur.listPrice >= Number(r.price)) continue // η ακριβότερη «Μέσα & Έξω» ≤ 15 (πιο πλήρης)
+    best.set(l.id, { locationId: l.id, serviceId: r.id, serviceName: String(r.name), listPrice: Number(r.price), name: String(l.name).trim(), address: String(l.address || '').trim(), slug: l.slug, lat: l.lat, lng: l.lng, rate: Number(l.commission_rate ?? 10) })
+  }
+  return [...best.values()].sort((a, b) => a.name.localeCompare(b.name, 'el'))
+}
+
+/** Παραλαβή ανοιχτού δώρου: ο φίλος διαλέγει πλυντήριο → πακέτο 1 πλυσίματος εκεί. */
+async function claimOpenGift(admin: SupabaseClient, g: GiftRow, userId: string, pickLocationId?: string | null) {
+  if (!pickLocationId) return { ok: false, needLocation: true, error: 'Διάλεξε πλυντήριο' }
+  const place = (await openGiftPlaces(admin)).find(p => p.locationId === pickLocationId)
+  if (!place) return { ok: false, error: 'Αυτό το πλυντήριο δεν είναι διαθέσιμο για το δώρο — διάλεξε άλλο' }
+  // Κλείδωμα πρώτα (μόνο ένας κερδίζει), μετά το πακέτο.
+  const { data: upd } = await admin.from('gifts').update({
+    status: 'claimed', claimed_by: userId, claimed_at: new Date().toISOString(),
+    location_id: place.locationId, service_id: place.serviceId, service_name: place.serviceName,
+  }).eq('id', g.id).eq('status', 'paid').is('location_id', null).select('id')
+  if (!upd || !upd.length) return { ok: false, error: 'Το δώρο έχει ήδη παραληφθεί' }
+  // Τιμή πακέτου = τιμή καταλόγου του πλυντηρίου (το πλυντήριο παίρνει όσο συνήθως)· η διαφορά ως τα €15 μένει στο Washio.
+  const price = Math.min(place.listPrice, Number(g.price) || OPEN_GIFT_PRICE)
+  const { data: ins, error } = await admin.from('pack_purchases').insert({
+    user_id: userId, pack_id: null, location_id: place.locationId, service_id: place.serviceId,
+    name: `🎁 Δώρο · ${place.serviceName}`, washes_total: 1, washes_left: 1, price,
+    platform_fee: +(price * place.rate / 100).toFixed(2), expires_at: g.expires_at,
+    payment_intent_id: g.payment_intent_id, status: 'active', vehicle_class: 'car', allowed_dows: null,
+  }).select('id').single()
+  if (error || !ins) {
+    console.error('open gift pack', error)
+    await admin.from('gifts').update({ status: 'paid', claimed_by: null, claimed_at: null, location_id: null, service_id: null, service_name: g.service_name }).eq('id', g.id)
+    return { ok: false, error: 'Σφάλμα. Δοκίμασε ξανά.' }
+  }
+  await admin.from('gifts').update({ purchase_id: ins.id }).eq('id', g.id)
+  return { ok: true, locationId: place.locationId }
 }

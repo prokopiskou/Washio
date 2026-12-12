@@ -1,6 +1,6 @@
 'use client'
 
-// Δώρο πλυσίματος — φόρμα + πληρωμή: /gift/new?l=<locationId>&s=<serviceId>&v=car|suv
+// Δώρο πλυσίματος — φόρμα + πληρωμή: /gift/new?l=<locationId>&s=<serviceId>&v=car|suv  ή  /gift/new?open=1 (Μέσα & Έξω €15, όποιο πλυντήριο)
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
@@ -57,7 +57,9 @@ function PayForm({ clientSecret, email, giftId }: { clientSecret: string; email:
 function Inner() {
   const sp = useSearchParams()
   const router = useRouter()
+  const open = sp.get('open') === '1'
   const l = sp.get('l') || '', s = sp.get('s') || '', v = sp.get('v') === 'suv' ? 'suv' : 'car'
+  const selfUrl = open ? '/gift/new?open=1' : `/gift/new?l=${l}&s=${s}&v=${v}`
   const [pv, setPv] = useState<Preview | null>(null)
   const [loadErr, setLoadErr] = useState('')
   const [email, setEmail] = useState('')
@@ -71,8 +73,8 @@ function Inner() {
   const [pay, setPay] = useState<{ secret: string; cs?: string; giftId: string } | null>(null)
 
   useEffect(() => {
-    fetch(`/api/gifts/intent?l=${encodeURIComponent(l)}&s=${encodeURIComponent(s)}&v=${v}`)
-      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) setLoadErr(d.error || 'Δεν βρέθηκε'); else { setPv(d); funnel('gift_form', { locationId: l, meta: { price: d.price } }) } })
+    fetch(open ? '/api/gifts/intent?open=1' : `/api/gifts/intent?l=${encodeURIComponent(l)}&s=${encodeURIComponent(s)}&v=${v}`)
+      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) setLoadErr(d.error || 'Δεν βρέθηκε'); else { setPv(d); funnel('gift_form', { locationId: l || undefined, meta: { price: d.price, open } }) } })
       .catch(() => setLoadErr('Σφάλμα σύνδεσης'))
     const sb = createClient()
     sb.auth.getUser().then(async ({ data }) => {
@@ -81,7 +83,7 @@ function Inner() {
       const { data: p } = await sb.from('profiles').select('full_name').eq('id', data.user.id).maybeSingle()
       if (p?.full_name) setSenderName(String(p.full_name))
     })
-  }, [l, s, v])
+  }, [l, s, v, open])
 
   const goBack = useCallback(() => {
     if (pay) { setPay(null); return }
@@ -92,17 +94,17 @@ function Inner() {
   const proceed = async () => {
     setErr('')
     const { data } = await createClient().auth.getUser()
-    if (!data.user) { router.push(`/login?redirect=${encodeURIComponent(`/gift/new?l=${l}&s=${s}&v=${v}`)}`); return }
+    if (!data.user) { router.push(`/login?redirect=${encodeURIComponent(selfUrl)}`); return }
     setBusy(true)
     const r = await fetch('/api/gifts/intent', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ locationId: l, serviceId: s, vehicleClass: v, senderName, recipientName, recipientPhone: phone, recipientEmail: remail, message }),
+      body: JSON.stringify({ open, locationId: l, serviceId: s, vehicleClass: v, senderName, recipientName, recipientPhone: phone, recipientEmail: remail, message }),
     })
     const d = await r.json().catch(() => ({}))
     setBusy(false)
     if (!r.ok || !d.clientSecret) { setErr(d.error || 'Σφάλμα'); return }
     setPay({ secret: d.clientSecret, cs: d.customerSessionClientSecret || undefined, giftId: d.giftId })
-    funnel('gift_pay_open', { locationId: l, meta: { price: d.price, phone: !!phone, email: !!remail, msg: !!message } })
+    funnel('gift_pay_open', { locationId: l || undefined, meta: { open, price: d.price, phone: !!phone, email: !!remail, msg: !!message } })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 

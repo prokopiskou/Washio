@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
       }
     } catch { /* ignore */ }
   }
-  const { data: loc } = await admin.from('locations').select('name').eq('id', g.location_id).maybeSingle()
+  const { data: loc } = g.location_id ? await admin.from('locations').select('name').eq('id', g.location_id).maybeSingle() : { data: null }
   return NextResponse.json({
     status: g.status, code: g.status === 'pending' ? null : g.code, url: g.status === 'pending' ? null : giftUrl(g.code),
     recipientName: g.recipient_name, hasPhone: !!g.recipient_phone, hasEmail: !!g.recipient_email,
