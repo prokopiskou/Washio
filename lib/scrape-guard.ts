@@ -13,6 +13,9 @@ const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPAB
 const ALERT_TO = 'withinsuccess@gmail.com'
 
 const BOT_UA = /curl|wget|python|httpie|httpclient|okhttp|go-http|java\/|libwww|node-fetch|axios|undici|got\b|scrapy|aiohttp|headless|phantom|selenium|puppeteer|playwright|crawler|spider|scraper/i
+// Καλοί crawlers (Meta ads/sharing, Google, Bing, Apple): δεν μπλοκάρονται για το user-agent.
+// Ισχύουν κανονικά τα όρια αιτημάτων και ο έλεγχος ξένου site.
+const GOOD_BOT_UA = /meta-webindexer|meta-externalagent|meta-externalfetcher|facebookexternalhit|facebookcatalog|facebot|googlebot|adsbot-google|google-inspectiontool|googleother|bingbot|applebot/i
 const ALLOWED_ORIGIN = /^(https?:\/\/([a-z0-9-]+\.)*washio\.gr|https:\/\/[a-z0-9-]+\.vercel\.app|capacitor:\/\/localhost|https?:\/\/localhost(:\d+)?|ionic:\/\/localhost)/i
 
 // Μπλοκαρισμένες IP (cache ανά instance + DB για να ισχύει παντού).
@@ -59,7 +62,7 @@ export async function guardPublic(req: Request, name: string, max: number, windo
   const origin = req.headers.get('origin') || req.headers.get('referer') || ''
   if (await isBlocked(ip)) return NextResponse.json({ error: 'Blocked' }, { status: 403 })
 
-  if (!ua || BOT_UA.test(ua)) {
+  if (!ua || (BOT_UA.test(ua) && !GOOD_BOT_UA.test(ua))) {
     await record(ip, name, !ua ? 'χωρίς user-agent' : 'script/bot user-agent', ua, 3600_000)
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
