@@ -18,7 +18,7 @@ export type FunnelStep =
   // Βαθμολογία εφαρμογής: native παράθυρο Apple/Google ζητήθηκε · ή άνοιξε το store (web / fallback)
   | 'app_review_prompt' | 'app_review_store' | 'app_coupon_cta' | 'guest_push_prompt' | 'guest_push_yes' | 'guest_push_no' | 'checkout_blocked' | 'app_coupon_screen' | 'app_coupon_skip' | 'calendar_open' | 'calendar_add' | 'pack_view' | 'pack_buy_click' | 'pack_use' | 'pack_upsell_click'
   // Δώρο πλυσίματος: σελίδα δώρου → χάρτης (δώρο) → φόρμα → πληρωμή → πληρώθηκε · φίλος: άνοιξε link → άνοιξε κουτί → παρέλαβε
-  | 'phone_code_open' | 'phone_code_ok' | 'gift_view' | 'gift_open_pick' | 'gift_map' | 'gift_form' | 'gift_pay_open' | 'gift_paid' | 'gift_open' | 'gift_unwrap' | 'gift_claimed'
+  | 'co_view' | 'co_phone_focus' | 'co_phone_ok' | 'co_phone_bad' | 'co_email_focus' | 'co_email_ok' | 'co_email_exists' | 'co_model_focus' | 'co_vehicle_change' | 'co_ready' | 'co_leave' | 'phone_code_open' | 'phone_code_ok' | 'gift_view' | 'gift_open_pick' | 'gift_map' | 'gift_form' | 'gift_pay_open' | 'gift_paid' | 'gift_open' | 'gift_unwrap' | 'gift_claimed'
 
 function storageId(store: 'local' | 'session', key: string): string {
   try {

@@ -4,7 +4,7 @@ import { applyPromo, promoAppliesTo } from '@/lib/promotions'
 import { formatDuration } from '@/lib/duration'
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ChevronLeft, Lock, Calendar, Sparkles, Mail, Check, Droplet } from 'lucide-react'
+import { ChevronLeft, Lock, Calendar, Sparkles, Mail, Check, Droplet, Car } from 'lucide-react'
 import { loadStripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js'
 import { createClient } from '@/lib/supabase/client'
@@ -21,7 +21,7 @@ import { computeRedeemable, isCreditEligible, WELCOME_DISCOUNT } from '@/lib/ref
 import { phoneOk } from '@/lib/phone'
 import { ensureDeviceId } from '@/lib/device'
 import { searchCarModels, sizeOfModel, type CarModel } from '@/lib/car-models'
-import { choiceFromModel, addToGarage } from '@/lib/car-choice'
+import { choiceFromModel, addToGarage, useCarChoice } from '@/lib/car-choice'
 import { useCouponCredit, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { cardBonusFor } from '@/lib/card-bonus'
@@ -575,6 +575,10 @@ function BookingPageContent() {
   }, [showPayment, clientSecret])
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>('')
+  // Όχημα: το διάλεξε ήδη στη σελίδα του πλυντηρίου → φαίνεται στην κάρτα της κράτησης, όχι ως πεδίο.
+  // Πεδίο μόνο αν λείπει ή αν πατήσει «Αλλαγή».
+  const [editVehicle, setEditVehicle] = useState(false)
+  const [carChoiceNow] = useCarChoice()
   const [vehicleFormType, setVehicleFormType] = useState('ΙΧ')
   const [servicePrice, setServicePrice] = useState(0)
   const [listPrice, setListPrice] = useState(0) // τιμή πριν την προώθηση (0 = καμία προώθηση)
@@ -964,6 +968,40 @@ function BookingPageContent() {
     : !service ? t.pickService
     : isGuest ? t.fillContact : t.fillPlatePhone
 
+  // Όχημα από την επιλογή του χάρτη/πλυντηρίου όταν δεν ήρθε στο URL ούτε υπάρχει αποθηκευμένο.
+  useEffect(() => {
+    if (sessionLoading || carModel.trim() || vehicleType === 'Μοτοσικλέτα') return
+    if (carChoiceNow?.kind === 'car' && carChoiceNow.label) { setCarModel(carChoiceNow.label); applyModelSize(carChoiceNow.label, service, false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionLoading, carChoiceNow])
+  const vehicleSet = vehicleType === 'Μοτοσικλέτα' || carModel.trim().length >= 2
+  const showVehicleField = editVehicle || !vehicleSet
+
+  // ── Μέτρηση ανά πεδίο (πού σταματάει ο πελάτης στο checkout) ──
+  const coMeta = () => ({ guest: isGuest, phoneOk: phoneValid, emailOk: !isGuest || emailOk, modelOk: !modelMissing, vehicleField: showVehicleField })
+  const bookedRef = useRef(false)
+  useEffect(() => {
+    if (sessionLoading) return
+    funnel('co_view', { locationId, meta: { guest: isGuest, hasPhone: !!phone.trim(), hasEmail: !!email.trim(), hasModel: vehicleSet } })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionLoading])
+  useEffect(() => { if (!sessionLoading && phoneValid) funnel('co_phone_ok', { locationId, meta: { guest: isGuest } }) }, [phoneValid, sessionLoading]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (phone.replace(/\D/g, '').length >= 10 && !phoneValid) funnel('co_phone_bad', { locationId }) }, [phone, phoneValid]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!sessionLoading && isGuest && emailOk) funnel('co_email_ok', { locationId }) }, [emailOk, isGuest, sessionLoading]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (otpStep) funnel('co_email_exists', { locationId }) }, [otpStep]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!sessionLoading && canProceed) funnel('co_ready', { locationId, meta: { guest: isGuest } }) }, [canProceed, sessionLoading]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Φεύγει χωρίς κράτηση → σε ποιο σημείο ήταν (ποιο πεδίο έλειπε).
+  const leaveRef = useRef<() => void>(() => {})
+  leaveRef.current = () => {
+    if (bookedRef.current || sessionLoading) return
+    funnel('co_leave', { locationId, meta: { ...coMeta(), reason: canProceed ? 'ready' : blockReason, payOpen: showPayment } })
+  }
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') leaveRef.current() }
+    document.addEventListener('visibilitychange', onHide)
+    return () => { document.removeEventListener('visibilitychange', onHide); leaveRef.current() }
+  }, [])
+
   // Επισκέπτης → φτιάξε λογαριασμό + σύνδεση ΤΩΡΑ (πριν την κράτηση). true = συνδεδεμένος.
   // Email που υπάρχει ήδη → στέλνουμε κωδικό και περιμένουμε (false).
   const ensureAccount = async (action: 'cash' | 'card'): Promise<boolean> => {
@@ -1267,7 +1305,7 @@ function BookingPageContent() {
         d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''),
         ...(data.checkin ? { cc: String(data.checkin) } : {}),
       })
-      router.push(`/booking/confirmed?${q.toString()}`)
+      bookedRef.current = true; router.push(`/booking/confirmed?${q.toString()}`)
     } catch {
       errorHaptic(); alert(t.somethingWrong); setPackBusy(false)
     }
@@ -1328,7 +1366,7 @@ function BookingPageContent() {
         ref: existingBk.booking_ref, d: dateStr, dur: String(Number(service.duration_minutes) || 60), lid: String(locationId || ''),
         moved: '1', ...(ps === 'pay_at_venue' ? { method: 'cash' } : ps === 'pack' ? { method: 'pack' } : {}),
       })
-      router.push(`/booking/confirmed?${q.toString()}`)
+      bookedRef.current = true; router.push(`/booking/confirmed?${q.toString()}`)
     } catch { errorHaptic(); alert(t.somethingWrong); setMoveBusy(false) }
   }
 
@@ -1385,6 +1423,7 @@ function BookingPageContent() {
         ...(data.checkin ? { cc: String(data.checkin) } : {}),
         ...(isRange ? { range: `${rangeMin.toFixed(0)}–${rangeMax.toFixed(0)}` } : {}),
       })
+      bookedRef.current = true
       router.push(`/booking/confirmed?${q.toString()}`)
     } catch {
       errorHaptic()
@@ -1526,6 +1565,18 @@ function BookingPageContent() {
                   ~{formatDuration(service.display_duration_minutes && service.display_duration_minutes > 0 ? service.display_duration_minutes : service.duration_minutes, locale)}
                 </span>
               </div>
+              {vehicleSet && (
+                <div className="flex justify-between items-center gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Car size={14} className="text-washio-cyan-dark shrink-0" />
+                    <span className="text-[13px] font-semibold text-washio-navy truncate">{carModel || t.motoLabel}</span>
+                  </div>
+                  {vehicleType !== 'Μοτοσικλέτα' && !editVehicle && (
+                    <button type="button" onClick={() => { setEditVehicle(true); funnel('co_vehicle_change', { locationId }) }}
+                      className="shrink-0 text-[12px] font-semibold text-washio-cyan-dark">Αλλαγή</button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           </div>
@@ -1533,8 +1584,9 @@ function BookingPageContent() {
           {/* RIGHT (desktop): φόρμα κράτησης */}
           <div className="flex flex-col gap-5 md:flex-1">
 
-          {/* Όχημα: ΜΟΝΟ μάρκα & μοντέλο (χωρίς πινακίδα) — ορίζει ΙΧ/SUV και το βλέπει το πλυντήριο */}
-          <div>
+          {/* Όχημα: ΜΟΝΟ μάρκα & μοντέλο (χωρίς πινακίδα) — ορίζει ΙΧ/SUV και το βλέπει το πλυντήριο.
+              Αν το διάλεξε ήδη (σελίδα πλυντηρίου) → φαίνεται στην κάρτα πάνω· εδώ μόνο αν λείπει ή πάτησε «Αλλαγή». */}
+          {showVehicleField && <div>
             <p className="text-[11px] font-bold text-washio-navy/70 tracking-[1.4px] uppercase mb-2">
               {t.vehicleLabel}
             </p>
@@ -1552,7 +1604,7 @@ function BookingPageContent() {
                       type="text"
                       value={carModel}
                       onChange={e => { setCarModel(e.target.value); setModelOpen(true); setSizeNote(null) }}
-                      onFocus={() => setModelOpen(true)}
+                      onFocus={() => { setModelOpen(true); funnel('co_model_focus', { locationId, meta: { guest: isGuest } }) }}
                       onBlur={() => setTimeout(() => { setModelOpen(false); applyModelSize(carModel) }, 150)}
                       placeholder={t.carModelPh}
                       aria-label={t.carModel}
@@ -1581,7 +1633,7 @@ function BookingPageContent() {
                 )}
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Επισκέπτης: όνομα (το βλέπει το πλυντήριο) */}
           {/* (23/11) Όνομα: ΔΕΝ ζητείται πια — μόνο κινητό + email */}
@@ -1615,6 +1667,7 @@ function BookingPageContent() {
                   autoCapitalize="none"
                   value={email}
                   onChange={e => { setEmail(e.target.value.trim()); setOtpStep(false) }}
+                  onFocus={() => funnel('co_email_focus', { locationId })}
                   onBlur={checkExistingEmail}
                   placeholder={t.emailPh}
                   className="w-full bg-white border border-washio-border rounded-[14px] h-[52px] px-4 text-[15px] text-gray-900 placeholder-gray-300 focus:outline-none focus:border-washio-cyan"
@@ -1680,6 +1733,7 @@ function BookingPageContent() {
               type="tel"
               autoComplete="tel"
               value={phone}
+              onFocus={() => funnel('co_phone_focus', { locationId, meta: { guest: isGuest } })}
               onChange={e => setPhone(e.target.value)}
               placeholder="69x xxx xxxx"
               className="w-full bg-white border border-washio-border rounded-[14px] h-[52px] px-4 text-[15px] text-gray-900 placeholder-gray-300 focus:outline-none focus:border-washio-cyan"
