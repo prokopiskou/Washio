@@ -579,6 +579,9 @@ function BookingPageContent() {
   // Πεδίο μόνο αν λείπει ή αν πατήσει «Αλλαγή».
   const [editVehicle, setEditVehicle] = useState(false)
   const [carChoiceNow] = useCarChoice()
+  // Καταγραφή «γιατί έφυγε»: χρόνος στη σελίδα, πόσο έκανε scroll, τελευταίο πράγμα που άγγιξε, πόσα αγγίγματα.
+  const trk = useRef({ start: 0, maxScroll: 0, last: 'none', touches: 0, blocked: 0 })
+  const mark = (what: string) => { trk.current.last = what; trk.current.touches++ }
   const [vehicleFormType, setVehicleFormType] = useState('ΙΧ')
   const [servicePrice, setServicePrice] = useState(0)
   const [listPrice, setListPrice] = useState(0) // τιμή πριν την προώθηση (0 = καμία προώθηση)
@@ -909,6 +912,7 @@ function BookingPageContent() {
   }, [phone, plate, sessionLoading])
 
   const toggleAddon = (id: string) => {
+    mark('addon')
     setSelectedAddons(prev => prev.includes(id) ? prev.filter(a => a !== id) : [...prev, id])
   }
 
@@ -982,7 +986,8 @@ function BookingPageContent() {
   const bookedRef = useRef(false)
   useEffect(() => {
     if (sessionLoading) return
-    funnel('co_view', { locationId, meta: { guest: isGuest, hasPhone: !!phone.trim(), hasEmail: !!email.trim(), hasModel: vehicleSet } })
+    trk.current.start = Date.now()
+    funnel('co_view', { locationId, meta: { guest: isGuest, hasPhone: !!phone.trim(), hasEmail: !!email.trim(), hasModel: vehicleSet, total, range: isRange } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionLoading])
   useEffect(() => { if (!sessionLoading && phoneValid) funnel('co_phone_ok', { locationId, meta: { guest: isGuest } }) }, [phoneValid, sessionLoading]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -994,8 +999,25 @@ function BookingPageContent() {
   const leaveRef = useRef<() => void>(() => {})
   leaveRef.current = () => {
     if (bookedRef.current || sessionLoading) return
-    funnel('co_leave', { locationId, meta: { ...coMeta(), reason: canProceed ? 'ready' : blockReason, payOpen: showPayment } })
+    const k = trk.current
+    funnel('co_leave', { locationId, meta: {
+      reason: canProceed ? 'ready' : blockReason, guest: isGuest,
+      secs: k.start ? Math.round((Date.now() - k.start) / 1000) : 0, scroll: k.maxScroll, last: k.last, touches: k.touches, blocked: k.blocked,
+      payOpen: showPayment, sms: !!phoneCode, total, range: isRange,
+      filled: `p${phoneValid ? 1 : phone.trim() ? 'x' : 0}e${!isGuest || emailOk ? 1 : email.trim() ? 'x' : 0}m${modelMissing ? 0 : 1}`,
+    } })
   }
+  // Μέγιστο scroll (% της σελίδας που είδε).
+  useEffect(() => {
+    const onScroll = () => {
+      const h = document.documentElement.scrollHeight || 1
+      const pct = Math.min(100, Math.round(((window.scrollY + window.innerHeight) / h) * 100))
+      if (pct > trk.current.maxScroll) trk.current.maxScroll = pct
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [sessionLoading])
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === 'hidden') leaveRef.current() }
     document.addEventListener('visibilitychange', onHide)
@@ -1243,7 +1265,7 @@ function BookingPageContent() {
     if (cardStartTrackedRef.current === payKey) return
     cardStartTrackedRef.current = payKey
     trackEvent('InitiateCheckout', { value: total, currency: 'EUR', content_ids: [locationId || serviceId] })
-    funnel('pay_click', { locationId, meta: { method: 'card', total, def: payDefault, fee: serviceFee } })
+    mark('pay_card'); funnel('pay_click', { locationId, meta: { method: 'card', total, def: payDefault, fee: serviceFee } })
   }
 
   // Πάτημα «Κάρτα» → η φόρμα κάρτας ανοίγει ΑΜΕΣΩΣ (χωρίς δεύτερο πάτημα «Συνέχεια με κάρτα»).
@@ -1381,7 +1403,7 @@ function BookingPageContent() {
       }
       try { await saveContact() } catch { /* best-effort — δεν μπλοκάρει την κράτηση */ }
       trackEvent('InitiateCheckout', { value: total - previewCredit, currency: 'EUR', content_ids: [locationId || serviceId] })
-      funnel('pay_click', { locationId, meta: { method: 'cash', total, def: payDefault, fee: serviceFee } })
+      mark('pay_cash'); funnel('pay_click', { locationId, meta: { method: 'cash', total, def: payDefault, fee: serviceFee } })
       const res = await fetch('/api/bookings/create-cash', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1572,7 +1594,7 @@ function BookingPageContent() {
                     <span className="text-[13px] font-semibold text-washio-navy truncate">{carModel || t.motoLabel}</span>
                   </div>
                   {vehicleType !== 'Μοτοσικλέτα' && !editVehicle && (
-                    <button type="button" onClick={() => { setEditVehicle(true); funnel('co_vehicle_change', { locationId }) }}
+                    <button type="button" onClick={() => { setEditVehicle(true); mark('vehicle'); funnel('co_vehicle_change', { locationId }) }}
                       className="shrink-0 text-[12px] font-semibold text-washio-cyan-dark">Αλλαγή</button>
                   )}
                 </div>
@@ -1604,7 +1626,7 @@ function BookingPageContent() {
                       type="text"
                       value={carModel}
                       onChange={e => { setCarModel(e.target.value); setModelOpen(true); setSizeNote(null) }}
-                      onFocus={() => { setModelOpen(true); funnel('co_model_focus', { locationId, meta: { guest: isGuest } }) }}
+                      onFocus={() => { setModelOpen(true); mark('model'); funnel('co_model_focus', { locationId, meta: { guest: isGuest } }) }}
                       onBlur={() => setTimeout(() => { setModelOpen(false); applyModelSize(carModel) }, 150)}
                       placeholder={t.carModelPh}
                       aria-label={t.carModel}
@@ -1667,7 +1689,7 @@ function BookingPageContent() {
                   autoCapitalize="none"
                   value={email}
                   onChange={e => { setEmail(e.target.value.trim()); setOtpStep(false) }}
-                  onFocus={() => funnel('co_email_focus', { locationId })}
+                  onFocus={() => { mark('email'); funnel('co_email_focus', { locationId }) }}
                   onBlur={checkExistingEmail}
                   placeholder={t.emailPh}
                   className="w-full bg-white border border-washio-border rounded-[14px] h-[52px] px-4 text-[15px] text-gray-900 placeholder-gray-300 focus:outline-none focus:border-washio-cyan"
@@ -1700,6 +1722,7 @@ function BookingPageContent() {
                 autoComplete="one-time-code"
                 maxLength={8}
                 value={otpCode}
+                onFocus={() => mark('email_code')}
                 onChange={e => { const v = e.target.value.replace(/\D/g, ''); setOtpCode(v); if (v.length === 6) window.setTimeout(() => document.getElementById('ws-otp-verify')?.click(), 0) }}
                 autoFocus
                 placeholder={t.codePh}
@@ -1733,7 +1756,7 @@ function BookingPageContent() {
               type="tel"
               autoComplete="tel"
               value={phone}
-              onFocus={() => funnel('co_phone_focus', { locationId, meta: { guest: isGuest } })}
+              onFocus={() => { mark('phone'); funnel('co_phone_focus', { locationId, meta: { guest: isGuest } }) }}
               onChange={e => setPhone(e.target.value)}
               placeholder="69x xxx xxxx"
               className="w-full bg-white border border-washio-border rounded-[14px] h-[52px] px-4 text-[15px] text-gray-900 placeholder-gray-300 focus:outline-none focus:border-washio-cyan"
@@ -2039,7 +2062,7 @@ function BookingPageContent() {
               </p>
               <input value={pcValue} onChange={e => { setPcValue(e.target.value.replace(/\D/g, '').slice(0, 6)); setPcErr('') }}
                 onKeyDown={e => { if (e.key === 'Enter') void verifyPhoneCode() }}
-                inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" autoFocus
+                inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" autoFocus onFocus={() => mark('sms_code')}
                 className="mt-4 w-full rounded-2xl border border-gray-200 px-4 py-3.5 text-center text-[24px] font-bold tracking-[10px] text-washio-navy outline-none focus:border-[#19A8C7]" />
               {pcErr && <p className="mt-2 text-[13px] text-red-600">{pcErr}</p>}
               <button onClick={() => void verifyPhoneCode()} disabled={pcBusy || pcValue.length !== 6}
@@ -2123,7 +2146,7 @@ function BookingPageContent() {
             }}
           >
             {!canProceed ? (
-              <div onClick={() => { funnel('checkout_blocked', { locationId, meta: { reason: blockReason, guest: isGuest, phoneLen: phone.replace(/\D/g, '').length, emailOk } }); if (otpStep) otpBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}
+              <div onClick={() => { trk.current.blocked++; mark('blocked'); funnel('checkout_blocked', { locationId, meta: { reason: blockReason, guest: isGuest, phoneLen: phone.replace(/\D/g, '').length, emailOk } }); if (otpStep) otpBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}
                 className="w-full h-14 bg-gray-100 text-gray-400 text-[14px] font-medium rounded-xl flex items-center justify-center">
                 {blockReason}
               </div>

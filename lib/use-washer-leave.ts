@@ -15,11 +15,12 @@ export function useWasherLeave(key: string | null, snap: () => LeaveSnap | null)
   useEffect(() => { last.current = snap() })
   useEffect(() => {
     booked.current = false; fired.current = false
+    const start = Date.now()
     const fire = () => {
       if (booked.current || fired.current || !last.current) return
       fired.current = true
       const { locationId, ...meta } = last.current // locationId πάει χωριστά (όριο κλειδιών στο meta)
-      funnel('washer_leave', { locationId, once: false, meta })
+      funnel('washer_leave', { locationId, once: false, meta: { ...meta, secs: Math.round((Date.now() - start) / 1000) } })
     }
     const onHide = () => { if (document.visibilityState === 'hidden') fire() }
     document.addEventListener('visibilitychange', onHide)
