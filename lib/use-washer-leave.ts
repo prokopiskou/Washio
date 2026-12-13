@@ -18,7 +18,8 @@ export function useWasherLeave(key: string | null, snap: () => LeaveSnap | null)
     const fire = () => {
       if (booked.current || fired.current || !last.current) return
       fired.current = true
-      funnel('washer_leave', { locationId: last.current.locationId, once: false, meta: last.current })
+      const { locationId, ...meta } = last.current // locationId πάει χωριστά (όριο κλειδιών στο meta)
+      funnel('washer_leave', { locationId, once: false, meta })
     }
     const onHide = () => { if (document.visibilityState === 'hidden') fire() }
     document.addEventListener('visibilitychange', onHide)

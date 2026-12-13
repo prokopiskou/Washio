@@ -19,7 +19,7 @@ const short = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[^\
 function cleanMeta(m: unknown): Record<string, unknown> | null {
   if (!m || typeof m !== 'object') return null
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(m as Record<string, unknown>).slice(0, 8)) {
+  for (const [k, v] of Object.entries(m as Record<string, unknown>).slice(0, 12)) {
     if (typeof v === 'number' && Number.isFinite(v)) out[k.slice(0, 20)] = Math.round(v * 100) / 100
     else if (typeof v === 'boolean') out[k.slice(0, 20)] = v
     else if (typeof v === 'string') out[k.slice(0, 20)] = v.slice(0, 40)
