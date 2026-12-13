@@ -13,6 +13,7 @@ import { computeSlots, toMinutes, type OccupancyBooking, type HoursException } f
 import { getCurrentPosition, getFastPosition } from '@/lib/geo'
 import { startMapOpenLog } from '@/lib/map-open-log'
 import { funnel } from '@/lib/funnel'
+import { useWasherLeave, daysAhead } from '@/lib/use-washer-leave'
 import { useCouponCredit, couponDiscount, eur, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { applyPromo, promoAppliesTo } from '@/lib/promotions'
@@ -513,6 +514,14 @@ function MapPageContent() {
   const service = visibleServices.find(s => s.id === selectedService)
   const selectedServicePrice = service ? priceFor(service) : undefined
   const canBook = selectedService && selectedSlot
+  // «Έφυγε χωρίς κράτηση» από το παράθυρο πλυντηρίου (κλείσιμο / άλλο πλυντήριο / έξοδος) αφού διάλεξε ώρα.
+  const markBooked = useWasherLeave(selectedLocation?.id || null, () => {
+    const day = sheetDate || activeDate
+    return selectedLocation && selectedSlot && service ? {
+      locationId: selectedLocation.id, src: 'map', svc: service.name, price: Number(selectedServicePrice) || 0, range: !!service.is_range,
+      day, ahead: daysAhead(day, getTodayValue()), slot: selectedSlot, auto: !userPickedSlotRef.current, vehicle: vehicleType,
+    } : null
+  })
   // Λειτουργία δώρου (/map?gift=1): διαλέγεις πλυντήριο + υπηρεσία → «Κάνε δώρο» (χωρίς ώρα).
   const giftMode = params.get('gift') === '1'
 
@@ -1088,6 +1097,7 @@ function MapPageContent() {
 
   const handleBookingAttempt = () => {
     if (!canBook || !selectedLocation) return
+    markBooked()
     funnel('book_click', { locationId: selectedLocation.id, meta: { src: 'map', ...dayMeta(selectedDate, getTodayValue(), bestYmd, selWx), svc: service?.name || '', price: Number(selectedServicePrice) || 0, disc: service ? discFor(service) : 0, guest: coupon.guest, slot_auto: !userPickedSlotRef.current } })
 
     const bookDate = sheetDate || activeDate

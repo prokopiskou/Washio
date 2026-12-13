@@ -14,6 +14,7 @@ import { lightTap, selectionHaptic } from '@/lib/haptics'
 import { useT, useLocale, Locale } from '@/lib/i18n'
 import { translateCatalogName } from '@/lib/catalog-i18n'
 import { funnel } from '@/lib/funnel'
+import { useWasherLeave, daysAhead } from '@/lib/use-washer-leave'
 import { useCouponCredit, couponDiscount, eur, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { AppCouponHint } from '@/components/AppCouponHint'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
@@ -413,6 +414,11 @@ export default function LocationPage() {
   const service = visibleServices.find(s => s.id === selectedServiceId)
   const canBook = selectedServiceId && selectedSlot
   const selectedServicePrice = service ? priceFor(service) : null
+  // «Έφυγε χωρίς κράτηση» αφού διάλεξε ώρα: τι έβλεπε (υπηρεσία, τιμή, μέρα, ώρα).
+  const markBooked = useWasherLeave(location?.id || null, () => (location && selectedSlot && service ? {
+    locationId: location.id, src: 'page', svc: service.name, price: Number(selectedServicePrice) || 0, range: !!service.is_range,
+    day: selYmd, ahead: daysAhead(selYmd, athensToday()), slot: selectedSlot, auto: !userPickedSlotRef.current, vehicle: vehicleType,
+  } : null))
 
   const nextMonth = () => {
     if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1) }
@@ -820,7 +826,7 @@ export default function LocationPage() {
         >
           {canBook ? (
             <button
-              onClick={() => { funnel('book_click', { locationId: location.id, meta: { src: 'page', ...dayMeta(selYmd, athensToday(), bestYmd, selWx), svc: service?.name || '', price: Number(selectedServicePrice) || 0, disc: service ? discFor(service) : 0, guest: coupon.guest, slot_auto: !userPickedSlotRef.current } }); router.push(`/booking?location=${location.id}&service=${selectedServiceId}&slot=${encodeURIComponent(selectedSlot!)}&date=${ymdFromLocalDate(selectedDate)}&vehicleType=${encodeURIComponent(vehicleType)}${carChoice?.label ? `&carModel=${encodeURIComponent(carChoice.label)}` : ''}`) }}
+              onClick={() => { markBooked(); funnel('book_click', { locationId: location.id, meta: { src: 'page', ...dayMeta(selYmd, athensToday(), bestYmd, selWx), svc: service?.name || '', price: Number(selectedServicePrice) || 0, disc: service ? discFor(service) : 0, guest: coupon.guest, slot_auto: !userPickedSlotRef.current } }); router.push(`/booking?location=${location.id}&service=${selectedServiceId}&slot=${encodeURIComponent(selectedSlot!)}&date=${ymdFromLocalDate(selectedDate)}&vehicleType=${encodeURIComponent(vehicleType)}${carChoice?.label ? `&carModel=${encodeURIComponent(carChoice.label)}` : ''}`) }}
               className="w-full h-14 rounded-2xl text-white text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
               style={{ background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)', boxShadow: '0 10px 24px rgba(25,168,199,0.38)' }}
             >
