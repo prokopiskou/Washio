@@ -26,6 +26,7 @@ import { StoreScannerLink } from '@/components/StoreScannerLink'
 import { rangeLabel, RANGE_SVC_COLS, type RangeSvc } from '@/lib/range-price'
 import { WasherUpdates } from '@/components/dashboard/WasherUpdates'
 import { SuppliesPanel } from '@/components/dashboard/SuppliesPanel'
+import { IbanCard } from '@/components/dashboard/IbanCard'
 
 type TabKey = 'overview' | 'bookings' | 'calendar' | 'services' | 'promotions' | 'supplies' | 'hours' | 'settings' | 'staff' | 'feedback' | 'updates'
 type Period = '7D' | '30D' | '3M' | '6M' | '12M'
@@ -1419,6 +1420,8 @@ export default function DashboardPage() {
 
           {activeTab === 'overview' && (
             <div className="space-y-3 lg:space-y-5">
+              {/* Λείπει IBAN → φόρμα για απόδοση πληρωμών καρτών (εμφανίζεται μόνο αν λείπει). */}
+              {location?.id && <IbanCard locationId={location.id} />}
               {/* ── Hero: σημερινή μέρα ── */}
               {(() => {
                 const h = new Date().getHours()
