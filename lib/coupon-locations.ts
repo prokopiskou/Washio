@@ -11,6 +11,7 @@ export const NO_COUPON_LOCATION_IDS = new Set<string>([
   'c3ccf745-76e3-4614-9613-ad7f16c043ec', // Nitro wash          │ — χωρίς −3€ από 08/12/2026
   'a5526715-b8db-4034-97d5-524f073e3c0b', // Nikolaoy car wash   ┘
   '72623933-92c4-4351-b522-6d230c156464', // Auto moto (Λιοσίων 198) — χωρίς −3€ από 15/12/2026
+  '8fde90b1-206c-4e6e-9dc7-364ea80ec01e', // Skyline Luxury Hand Wash (Πειραιάς) — χωρίς −3€ από 15/12/2026
 ])
 
 export function couponAllowedAt(locationId: string | null | undefined): boolean {
