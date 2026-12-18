@@ -39,6 +39,8 @@ const T = {
     noSlots: 'Δεν υπάρχουν διαθέσιμα slots για αυτή την ημέρα.',
     book: 'Κράτηση',
     selectPrompt: 'Επίλεξε υπηρεσία, ημερομηνία και ώρα',
+    needCar: 'Διάλεξε πρώτα το όχημά σου', needSvc: 'Διάλεξε υπηρεσία', needSlot: 'Διάλεξε ώρα',
+    gateCar: 'Διάλεξε πρώτα το όχημά σου — μετά βλέπεις μέρες και ώρες', gateSvc: 'Διάλεξε υπηρεσία για να δεις μέρες και ώρες',
     today: 'Σήμερα', tomorrow: 'Αύριο',
     reassure: 'Πληρώνεις στο πλυντήριο · Ακυρώνεις δωρεάν',
     bestDay: 'Ιδανική', bestHint: 'Καλύτερη μέρα για πλύσιμο', bestWhy: 'χωρίς βροχή', rainWarn: 'Πιθανή βροχή', rainTry: 'Δοκίμασε', pick: 'Επιλογή',
@@ -57,6 +59,8 @@ const T = {
     noSlots: 'No available slots for this day.',
     book: 'Book',
     selectPrompt: 'Choose a service, date and time',
+    needCar: 'First choose your vehicle', needSvc: 'Choose a service', needSlot: 'Choose a time',
+    gateCar: 'Choose your vehicle first — then pick a day and time', gateSvc: 'Choose a service to see days and times',
     today: 'Today', tomorrow: 'Tomorrow',
     reassure: 'Pay at the car wash · Free cancellation',
     bestDay: 'Best', bestHint: 'Best day to wash', bestWhy: 'no rain expected', rainWarn: 'Rain likely', rainTry: 'Try', pick: 'Pick',
@@ -412,7 +416,8 @@ export default function LocationPage() {
   })
 
   const service = visibleServices.find(s => s.id === selectedServiceId)
-  const canBook = selectedServiceId && selectedSlot
+  const canBook = carChoice && selectedServiceId && selectedSlot
+  const whenRef = useRef<HTMLDivElement>(null)
   const selectedServicePrice = service ? priceFor(service) : null
   // «Έφυγε χωρίς κράτηση» αφού διάλεξε ώρα: τι έβλεπε (υπηρεσία, τιμή, μέρα, ώρα).
   const markBooked = useWasherLeave(location?.id || null, () => (location && selectedSlot && service ? {
@@ -680,7 +685,19 @@ export default function LocationPage() {
           </div>
 
           {/* RIGHT (desktop): πότε (ημερομηνία + ώρες) */}
-          <div className="md:flex-1 md:min-w-0">
+          <div ref={whenRef} className="md:flex-1 md:min-w-0">
+
+          {/* Βήματα: 1) όχημα → 2) υπηρεσία → 3) μέρα/ώρα. Πριν, η μέρα/ώρα φαινόταν από την αρχή·
+              ο πελάτης διάλεγε ώρα, το κουμπί έμενε ανενεργό και δεν καταλάβαινε ότι λείπει το όχημα. */}
+          {!(carChoice && selectedServiceId) ? (
+            <button
+              type="button"
+              onClick={() => { if (!carChoice) carPickerRef.current?.open() }}
+              className="w-full mt-7 rounded-[14px] border border-dashed border-washio-cyan/50 bg-washio-cyan/5 px-4 py-4 text-left text-[13px] font-medium text-washio-navy"
+            >
+              {!carChoice ? t.gateCar : t.gateSvc}
+            </button>
+          ) : <>
 
           {/* Date picker */}
           <div className="flex items-center justify-between mt-7 mb-2.5">
@@ -814,6 +831,7 @@ export default function LocationPage() {
               })}
             </div>
           )}
+          </>}
           </div>
         </div>
 
@@ -835,9 +853,14 @@ export default function LocationPage() {
               <span>{service && discFor(service) > 0 ? `€${eur((Number(priceFor(service)) || 0) - discFor(service))}` : service ? priceLabel(service) : `€${selectedServicePrice}`}</span>
             </button>
           ) : (
-            <div className="w-full h-14 rounded-2xl bg-white border border-washio-border text-gray-400 text-[14px] font-medium flex items-center justify-center">
-              {t.selectPrompt}
-            </div>
+            <button
+              type="button"
+              onClick={() => { if (!carChoice) carPickerRef.current?.open(); else whenRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}
+              className={`w-full h-14 rounded-2xl text-[14px] font-medium flex items-center justify-center ${!carChoice ? 'text-white' : 'bg-white border border-washio-border text-gray-400'}`}
+              style={!carChoice ? { background: 'linear-gradient(135deg, #19A8C7 0%, #078EAD 100%)' } : undefined}
+            >
+              {!carChoice ? t.needCar : !selectedServiceId ? t.needSvc : t.needSlot}
+            </button>
           )}
         </div>
 
