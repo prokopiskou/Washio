@@ -82,7 +82,7 @@ export default function NewLocationPage() {
     } else {
       window.initAutocomplete = initAutocomplete
       const script = document.createElement('script')
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}&libraries=places&callback=initAutocomplete`
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}&language=el&region=GR&libraries=places&callback=initAutocomplete`
       script.async = true
       document.head.appendChild(script)
     }

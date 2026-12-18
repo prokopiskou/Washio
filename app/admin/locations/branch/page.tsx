@@ -57,7 +57,7 @@ function BranchForm() {
     else {
       window.initBranchAutocomplete = init
       const s = document.createElement('script')
-      s.src = `https://maps.googleapis.com/maps/api/js?key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}&libraries=places&callback=initBranchAutocomplete`
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}&language=el&region=GR&libraries=places&callback=initBranchAutocomplete`
       s.async = true
       document.head.appendChild(s)
     }

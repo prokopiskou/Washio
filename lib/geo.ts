@@ -124,8 +124,9 @@ export async function getCurrentPosition(options?: {
 
 type AddrComp = { long_name: string; short_name?: string; types: string[] }
 
-const SECTOR_RE = /τομέα|τομέας|sector|περιφερειακή ενότητα|regional unit|νομός|prefecture/i
-const GENERIC_RE = /^(αθήνα|athens|greece|ελλάδα|ελλάς)$/i
+// + λατινικά του Google χωρίς language=el («Notios Tomeas Athinon», «Perifereiaki Enotita…»).
+const SECTOR_RE = /τομέα|τομέας|tomea|sector|περιφερειακή ενότητα|perifereiak|regional unit|νομός|prefecture/i
+const GENERIC_RE = /^(αθήνα|athens|athina|greece|ελλάδα|ελλάς)$/i
 
 export function extractCityLabel(components: AddrComp[] | undefined | null): string {
   if (!components || components.length === 0) return ''

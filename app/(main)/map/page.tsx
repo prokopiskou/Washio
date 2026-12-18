@@ -17,7 +17,7 @@ import { useWasherLeave, daysAhead } from '@/lib/use-washer-leave'
 import { useCouponCredit, couponDiscount, eur, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { applyPromo, promoAppliesTo } from '@/lib/promotions'
-import { selectionHaptic } from '@/lib/haptics'
+import { selectionHaptic, errorHaptic } from '@/lib/haptics'
 import { WashioLoader } from '@/components/WashioLoader'
 import { isMotoService, compareServices } from '@/lib/services-catalog'
 import { TunnelPacks } from '@/components/TunnelPacks'
@@ -36,6 +36,21 @@ import { type WxDay, bestWashDay, isWet, wxEmoji, dayMeta } from '@/lib/weather'
 
 // Κέντρα περιοχών για τοπικές διαφημίσεις: /map?area=vyronas → ο χάρτης ανοίγει εκεί
 // και η λίστα ταξινομείται από εκεί (μέχρι να έρθει η πραγματική θέση του χρήστη).
+// Χωρίς θέση: η λίστα ταξινομείται από το κέντρο της Αθήνας (όχι πια κατά πλήθος κρατήσεων —
+// έβγαζε Κω/Θεσσαλονίκη ανάμεσα στα αθηναϊκά).
+const ATHENS_CENTER = { lat: 37.9755, lng: 23.7348 }
+const FAR_KM = 40 // πιο μακριά από το σημείο ταξινόμησης → στο τέλος της λίστας
+// Επιλογή περιοχής όταν δεν έχουμε θέση.
+const REGION_CHIPS: { key: string; el: string; en: string; lat: number; lng: number; zoom: number }[] = [
+  { key: 'notia', el: 'Νότια', en: 'South', lat: 37.9150, lng: 23.7330, zoom: 13 },
+  { key: 'kentro', el: 'Κέντρο', en: 'Centre', lat: 37.9838, lng: 23.7275, zoom: 13 },
+  { key: 'anatolika', el: 'Ανατολικά', en: 'East', lat: 37.9550, lng: 23.7600, zoom: 13 },
+  { key: 'peiraias', el: 'Πειραιάς', en: 'Piraeus', lat: 37.9420, lng: 23.6465, zoom: 13 },
+  { key: 'dytika', el: 'Δυτικά', en: 'West', lat: 38.0050, lng: 23.6800, zoom: 13 },
+  { key: 'voreia', el: 'Βόρεια', en: 'North', lat: 38.0450, lng: 23.8050, zoom: 13 },
+  { key: 'thessaloniki', el: 'Θεσσαλονίκη', en: 'Thessaloniki', lat: 40.6401, lng: 22.9444, zoom: 12 },
+]
+
 const AREA_CENTERS: Record<string, { lat: number; lng: number }> = {
   vyronas: { lat: 37.9616, lng: 23.7530 },
   zografou: { lat: 37.9750, lng: 23.7700 },
@@ -65,6 +80,7 @@ const T = {
     wkd: ['Κυρ', 'Δευ', 'Τρι', 'Τετ', 'Πεμ', 'Παρ', 'Σαβ'],
     pickTime: 'Επίλεξε ώρα', apply: 'Εφαρμογή', loading: 'Φόρτωση...',
     passed: 'πέρασε', newRating: 'Νέο',
+    noLocTitle: 'Δεν βρήκαμε την τοποθεσία σου', noLocDenied: 'Ενεργοποίησε την τοποθεσία στις ρυθμίσεις ή διάλεξε περιοχή:', noLocPick: 'Διάλεξε περιοχή:',
     allWashers: 'Όλα τα πλυντήρια', seeList: 'Λίστα', fromPrice: 'από', closedToday: 'Κλειστό σήμερα', laterToday: 'Αργότερα',
     waitTitle: 'Δεν έχουμε ακόμα πλυντήριο εδώ',
     waitSub: 'Άσε το email σου και σε ειδοποιούμε μόλις έρθει το Washio στην περιοχή σου.',
@@ -99,6 +115,7 @@ const T = {
     wkd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     pickTime: 'Select a time', apply: 'Apply', loading: 'Loading...',
     passed: 'passed', newRating: 'New',
+    noLocTitle: "We couldn't find your location", noLocDenied: 'Turn on location in settings or pick an area:', noLocPick: 'Pick an area:',
     allWashers: 'All car washes', seeList: 'List', fromPrice: 'from', closedToday: 'Closed today', laterToday: 'Later',
     waitTitle: 'No car wash here yet',
     waitSub: "Leave your email and we'll notify you the moment Washio arrives in your area.",
@@ -134,6 +151,7 @@ type Location = {
   lat: number
   lng: number
   distance?: number
+  sortKm?: number // απόσταση από το σημείο ταξινόμησης (θέση χρήστη ή περιοχή/Αθήνα) — ΜΟΝΟ για σειρά
   bookingCount?: number
   hasAvailability?: boolean
   nextSlot?: string | null
@@ -286,6 +304,9 @@ function MapPageContent() {
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapZoom, setMapZoom] = useState(13)
   const [userLat, setUserLat] = useState<number | null>(null)
+  // Χωρίς θέση (άρνηση / browser του Instagram χωρίς prompt / αποτυχία) → banner επιλογής περιοχής.
+  const [noLoc, setNoLoc] = useState<null | 'auto' | 'denied'>(null)
+  const sortCenterRef = useRef<{ lat: number; lng: number } | null>(null)
   const [userLng, setUserLng] = useState<number | null>(null)
   const [allLocations, setAllLocations] = useState<Location[]>([])
   const [filteredLocations, setFilteredLocations] = useState<Location[]>([])
@@ -635,16 +656,17 @@ function MapPageContent() {
       }
     })
 
-    if (lat && lng) {
-      locs = locs.sort((a, b) => (a.distance || 0) - (b.distance || 0))
-    } else {
-      locs = locs.sort((a, b) => (b.bookingCount || 0) - (a.bookingCount || 0))
-    }
+    // Σειρά: από τη θέση του χρήστη · αλλιώς από την περιοχή που διάλεξε (ή διαφήμιση ?area=) · αλλιώς από την Αθήνα.
+    const ref = lat && lng ? { lat, lng } : (sortCenterRef.current || ATHENS_CENTER)
+    locs = locs.map(l => ({ ...l, sortKm: getDistance(ref.lat, ref.lng, l.lat, l.lng) }))
+      .sort((a, b) => (a.sortKm || 0) - (b.sortKm || 0))
 
     setAllLocations(locs)
     // ΟΛΑ τα πλυντήρια φαίνονται πάντα: πρώτα τα διαθέσιμα (μπλε), μετά τα μη διαθέσιμα (γκρι).
-    const available = locs.filter(l => l.hasAvailability)
-    const unavailable = locs.filter(l => !l.hasAvailability)
+    const near = (l: Location) => (l.sortKm ?? 0) <= FAR_KM
+    const available = locs.filter(l => l.hasAvailability && near(l))
+    const unavailable = locs.filter(l => !l.hasAvailability && near(l))
+    const far = locs.filter(l => !near(l)) // άλλη πόλη/νησί → πάντα στο τέλος
 
     if (timing === 'now') {
       available.sort((a, b) => {
@@ -653,10 +675,10 @@ function MapPageContent() {
       })
     }
 
-    setFilteredLocations([...available, ...unavailable])
+    setFilteredLocations([...available, ...unavailable, ...far])
     // Cache για ΑΜΕΣΕΣ πινέζες στο επόμενο άνοιγμα (ανανεώνεται αμέσως μετά με φρέσκα δεδομένα).
     if (timing === 'now') {
-      try { localStorage.setItem(LOCS_CACHE_KEY, JSON.stringify({ at: Date.now(), locs: [...available, ...unavailable] })) } catch { /* ignore */ }
+      try { localStorage.setItem(LOCS_CACHE_KEY, JSON.stringify({ at: Date.now(), locs: [...available, ...unavailable, ...far] })) } catch { /* ignore */ }
     }
   }, [timing, selectedDate, selectedTime])
 
@@ -680,19 +702,26 @@ function MapPageContent() {
     // Φόρτωσε τα πλυντήρια ΑΜΕΣΩΣ — χωρίς να περιμένεις το geolocation.
     // Από τοπική διαφήμιση (?area=): ταξινόμηση από το κέντρο της περιοχής.
     const areaC = AREA_CENTERS[(params.get('area') || '').toLowerCase()]
-    if (areaC) loadLocations(areaC.lat, areaC.lng)
-    else loadLocations()
+    if (areaC) sortCenterRef.current = areaC
+    loadLocations()
     // Παράλληλα ζήτα τη θέση· όταν έρθει, ξαναφόρτωσε με ταξινόμηση/κεντράρισμα.
     // Θέση σε φάσεις: cache → γρήγορη (δίκτυο) → ακριβής GPS στο παρασκήνιο.
     // Ο χάρτης κεντράρει ΑΜΕΣΩΣ και διορθώνει μόνο αν μετακινήθηκες αισθητά.
     // Μέτρηση: πόσο μακριά από το κοντινότερο πλυντήριο είναι όσοι ανοίγουν τον χάρτη (~1 χλμ. ακρίβεια).
     const openLog = startMapOpenLog()
+    let gotPos = false
     getFastPosition((pos, source) => {
+      gotPos = true
+      setNoLoc(null)
       setUserLat(pos.latitude)
       setUserLng(pos.longitude)
       loadLocations(pos.latitude, pos.longitude)
       openLog.onPosition(pos, source)
     }).catch(() => { /* χωρίς θέση — τα πλυντήρια ήδη φορτώθηκαν */ })
+      .finally(() => {
+        // Η γρήγορη προσπάθεια τελείωσε χωρίς θέση → δείξε επιλογή περιοχής (αν έρθει αργότερα η ακριβής, κρύβεται).
+        if (!gotPos && !areaC) { setNoLoc('auto'); funnel('map_noloc') }
+      })
     return () => openLog.stop()
   }, [])
 
@@ -1131,8 +1160,20 @@ function MapPageContent() {
         loadLocations(pos.latitude, pos.longitude)
         mapInstanceRef.current?.panTo({ lat: pos.latitude, lng: pos.longitude })
         mapInstanceRef.current?.setZoom(15)
+        setNoLoc(null)
       }
-    ).catch(() => { /* denied/failed — μένει χωρίς θέση */ })
+    ).catch(() => { setNoLoc('denied'); errorHaptic() }) // πριν: τίποτα ορατό → ο χρήστης νόμιζε ότι χάλασε
+  }
+
+  // Επιλογή περιοχής χωρίς θέση: κεντράρει τον χάρτη και ταξινομεί τη λίστα από εκεί.
+  const pickRegion = (r: typeof REGION_CHIPS[number]) => {
+    selectionHaptic()
+    sortCenterRef.current = { lat: r.lat, lng: r.lng }
+    mapInstanceRef.current?.panTo({ lat: r.lat, lng: r.lng })
+    mapInstanceRef.current?.setZoom(r.zoom)
+    loadLocations()
+    setNoLoc(null)
+    funnel('map_region', { meta: { region: r.key } })
   }
 
   // Μόνο η ΑΛΛΑΓΗ αυτού του boolean ξαναζωγραφίζει πινέζες — όχι κάθε zoom tick.
@@ -1524,11 +1565,31 @@ function MapPageContent() {
           <Locate size={18} className={userLat && userLng ? 'text-blue-600' : 'text-gray-900'} />
         </button>
 
+        {noLoc && !selectedLocation && (
+          <div className="absolute left-4 right-4 top-44 mr-14 z-10 bg-white rounded-2xl px-3.5 py-3"
+               style={{ boxShadow: '0 6px 20px rgba(16,24,42,0.12), 0 0 0 1px rgba(0,0,0,0.04)' }}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-[13px] font-semibold text-washio-navy leading-snug">{t.noLocTitle}</p>
+              <button onClick={() => setNoLoc(null)} aria-label="close" className="shrink-0 -mt-0.5 text-gray-400"><X size={16} /></button>
+            </div>
+            <p className="text-[12px] text-gray-500 mt-0.5">{noLoc === 'denied' ? t.noLocDenied : t.noLocPick}</p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {REGION_CHIPS.map(r => (
+                <button key={r.key} onClick={() => pickRegion(r)}
+                        className="px-2.5 py-1 rounded-full border border-washio-border text-[12px] font-medium text-washio-navy active:bg-washio-cyan/10">
+                  {locale === 'en' ? r.en : r.el}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div ref={mapRef} className="w-full h-full" />
 
         {!mapLoaded && (
-          <div className="absolute inset-0 bg-gray-50 flex items-center justify-center">
-            <WashioLoader label={t.loadingMap} />
+          // Ελαφρύ placeholder (χρώμα χάρτη) — οι κάρτες των πλυντηρίων φαίνονται ήδη από κάτω, πριν φορτώσει το Google Maps.
+          <div className="absolute inset-0 flex items-start justify-center pt-56" style={{ background: 'linear-gradient(180deg,#EEF3F6 0%,#E6EEF2 100%)' }}>
+            <div className="bg-white/90 rounded-full px-3 py-1.5 shadow-sm"><WashioLoader label={t.loadingMap} /></div>
           </div>
         )}
 
@@ -1556,7 +1617,7 @@ function MapPageContent() {
                   .sort((a, b) => (locPromoNow(b.id) ? 1 : 0) - (locPromoNow(a.id) ? 1 : 0) || (a.hasAvailability ? 0 : a.laterSlot ? 1 : 2) - (b.hasAvailability ? 0 : b.laterSlot ? 1 : 2))
                   .map(loc => {
                     const r = ratingByLocRef.current[loc.id]
-                    const from = carChoice ? fromPrice(loc.id) : null
+                    const from = fromPrice(loc.id) // χωρίς όχημα = τιμή ΙΧ (πριν: καμία τιμή μέχρι να διαλέξει όχημα)
                     const open = !!loc.hasAvailability || !!loc.laterSlot
                     const lp = locPromoNow(loc.id)
                     return (
@@ -1571,12 +1632,12 @@ function MapPageContent() {
                             ★ {locale === 'en' ? 'OFFER' : 'ΠΡΟΣΦΟΡΑ'} · {promoTag(lp)}
                           </span>
                         )}
-                        <div className="w-[72px] h-[72px] rounded-[14px] overflow-hidden shrink-0 bg-washio-navy flex items-center justify-center">
+                        <div className="w-[72px] h-[72px] rounded-[14px] overflow-hidden shrink-0 bg-washio-cyan/15 flex items-center justify-center">
                           {loc.photos && loc.photos.length > 0 ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={loc.photos[0]} alt="" loading="lazy" decoding="async" className={`w-full h-full object-cover ${open ? '' : 'grayscale opacity-70'}`} />
                           ) : (
-                            <span className="text-white text-[20px] font-semibold">{loc.name?.charAt(0)}</span>
+                            <span className="text-washio-navy text-[20px] font-semibold">{loc.name?.charAt(0)}</span>
                           )}
                         </div>
                         <div className="flex-1 min-w-0 flex flex-col gap-1">
@@ -1657,16 +1718,28 @@ function MapPageContent() {
                     className="shrink-0 w-[236px] bg-white rounded-[18px] p-2.5 border border-washio-border flex items-center gap-2.5 text-left active:scale-[0.98] transition-transform"
                     style={{ boxShadow: '0 4px 14px rgba(16,24,42,0.06)' }}
                   >
-                    <div className="w-12 h-12 rounded-[12px] overflow-hidden shrink-0 bg-washio-navy flex items-center justify-center">
+                    <div className="w-12 h-12 rounded-[12px] overflow-hidden shrink-0 bg-washio-cyan/15 flex items-center justify-center">
                       {loc.photos && loc.photos.length > 0 ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={loc.photos[0]} alt="" loading="lazy" decoding="async" className={`w-full h-full object-cover ${loc.hasAvailability ? '' : 'grayscale opacity-70'}`} />
                       ) : (
-                        <span className="text-white text-[16px] font-semibold">{loc.name?.charAt(0)}</span>
+                        <span className="text-washio-navy text-[16px] font-semibold">{loc.name?.charAt(0)}</span>
                       )}
                     </div>
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <p className="text-[13px] font-semibold tracking-tight text-washio-navy leading-tight truncate">{loc.name}</p>
+                      {(() => {
+                        const r = ratingByLocRef.current[loc.id]
+                        return (
+                          <div className="flex items-start justify-between gap-1.5">
+                            <p className="text-[13px] font-semibold tracking-tight text-washio-navy leading-tight truncate">{loc.name}</p>
+                            {r && r.count > 0 && (
+                              <span className="shrink-0 inline-flex items-center gap-0.5 text-[11px] font-semibold text-washio-navy">
+                                <Star size={11} className="text-amber-400 fill-amber-400" />{r.avg.toFixed(1)}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })()}
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[11px] text-gray-500 truncate">{loc.city}</span>
                         {loc.distance !== undefined && (
@@ -1676,18 +1749,23 @@ function MapPageContent() {
                           </>
                         )}
                       </div>
+                      <div className="flex items-center justify-between gap-1.5">
                       {loc.hasAvailability ? (
-                        timing === 'now' && loc.nextSlot && (
+                        timing === 'now' && loc.nextSlot ? (
                           <span className="self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-washio-success-bg text-[11px] font-semibold text-green-700">
                             <span className="w-1.5 h-1.5 rounded-full bg-washio-success" />{loc.nextSlot}
                           </span>
-                        )
+                        ) : <span />
                       ) : (
                         <span className="self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-[11px] font-semibold text-gray-500">
                           <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
                           {loc.laterSlot ? `${t.today} ${loc.laterSlot}` : t.closedChip}
                         </span>
                       )}
+                      {(() => { const f = fromPrice(loc.id); return f !== null ? (
+                        <span className="shrink-0 text-[11px] text-gray-500">{t.fromPrice} <span className="text-[13px] font-bold text-washio-navy">{eur(f)}€</span></span>
+                      ) : null })()}
+                      </div>
                     </div>
                   </button>
                 ))}

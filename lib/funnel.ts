@@ -8,7 +8,7 @@ export type FunnelStep =
   // Μετά την κράτηση: ακύρωση vs αλλαγή ώρας.
   | 'cancel_open' | 'cancel_save_click' | 'rescheduled' | 'cancelled'
   // Χάρτης: άνοιξε τη λίστα όλων των πλυντηρίων (swipe up).
-  | 'list_open'
+  | 'list_open' | 'map_region' | 'map_noloc'
   // «Ποιο αμάξι έχεις;»: μοντέλο που δεν υπάρχει στη λίστα (lib/car-models) → να προστεθεί.
   | 'car_model_unknown'
   // «Τι όχημα έχεις;»: άνοιξε / διάλεξε / έκλεισε χωρίς επιλογή
