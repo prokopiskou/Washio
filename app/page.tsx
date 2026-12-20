@@ -186,7 +186,8 @@ export default function HomePage() {
           // Τοπική διαφήμιση: ?area=vyronas → ο χάρτης ανοίγει πάνω στην περιοχή.
           let area = ''
           try { area = (new URLSearchParams(window.location.search).get('area') || '').toLowerCase().replace(/[^a-z-]/g, '').slice(0, 30) } catch { /* ignore */ }
-          router.replace(lp === 'map' ? (area ? `/map?area=${area}` : '/map') : lp === 'app' ? '/login?welcome=1&redirect=%2Fapp-coupon' : '/login?welcome=1')
+          // Εγγραφή με −3€ → μετά ο χάρτης της ζώνης της διαφήμισης (?area=), όχι η αρχική.
+          router.replace(lp === 'map' ? (area ? `/map?area=${area}` : '/map') : lp === 'app' ? '/login?welcome=1&redirect=%2Fapp-coupon' : (area ? `/login?welcome=1&redirect=${encodeURIComponent('/map?area=' + area)}` : '/login?welcome=1'))
           return
         }
         // Native app: μπες στη ροή της εφαρμογής. Browser επισκέπτης: δείξε το landing.
