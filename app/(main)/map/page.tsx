@@ -61,6 +61,12 @@ const AREA_CENTERS: Record<string, { lat: number; lng: number }> = {
   'palaio-faliro': { lat: 37.9300, lng: 23.7020 },
   anatolika: { lat: 37.9550, lng: 23.7600 },
   notia: { lat: 37.9150, lng: 23.7330 },
+  // Ζώνες καμπάνιας washio_ola_ta_plyntiria (20/12/2026)
+  kallithea: { lat: 37.9530, lng: 23.7030 },
+  peiraias: { lat: 37.9640, lng: 23.6420 },
+  dytika: { lat: 38.0290, lng: 23.6990 },
+  kentro: { lat: 38.0050, lng: 23.7400 },
+  thessaloniki: { lat: 40.6100, lng: 22.9500 },
 }
 
 const T = {
