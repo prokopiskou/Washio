@@ -4,6 +4,7 @@
 // Client (checkout) δείχνει το −3€ στην επιλογή «Κάρτα» και στη σύνοψη.
 export const CARD_BONUS: Record<string, { eur: number; until: string }> = {
   '5aa5f58e-35b3-48ed-ae8e-c5e1e3902da6': { eur: 3, until: '2026-12-13' }, // Car Wash Alimos · Βιολογικός
+  '49ec7bcc-4044-47a5-b912-f6004d4414cd': { eur: 3, until: '2026-12-27' }, // Kristos · Βιολογικός (50€ → 47€ με κάρτα)
 }
 
 const athensToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Athens' }).format(new Date())
