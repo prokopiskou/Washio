@@ -1349,7 +1349,10 @@ function BookingPageContent() {
   // Πλυντήριο με «φαρμακείο» στα πρόσθετα → πριν την κράτηση/πληρωμή: «Πρόσθεσέ το με ένα κλικ».
   const firstAid = addons.find(a => /φαρμακ/i.test(a.name) && a.price > 0) || null
   const withKit = (method: 'cash' | 'card') => {
-    const show = !!firstAid && !kitAskedRef.current && !selectedAddons.includes(firstAid.id)
+    // 22/12/2026: ΚΛΕΙΣΤΟ. Σε 18 μέρες έφερε 2 φαρμακεία σε ~116 κρατήσεις — ένα βήμα παραπάνω για το τίποτα.
+    // Το φαρμακείο μένει στα πρόσθετα της κράτησης. Για επαναφορά: KIT_PROMPT = true.
+    const KIT_PROMPT = false
+    const show = KIT_PROMPT && !!firstAid && !kitAskedRef.current && !selectedAddons.includes(firstAid.id)
       && !packActive && !buyPack && !isRange && athensToday() <= '2026-12-31'
     if (show) { setKitModal(method); return }
     if (method === 'cash') void handleCashBooking(); else void handleProceedToPayment()
