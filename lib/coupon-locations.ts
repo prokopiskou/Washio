@@ -13,6 +13,7 @@ export const NO_COUPON_LOCATION_IDS = new Set<string>([
   '72623933-92c4-4351-b522-6d230c156464', // Auto moto (Λιοσίων 198) — χωρίς −3€ από 15/12/2026
   '8fde90b1-206c-4e6e-9dc7-364ea80ec01e', // Skyline Luxury Hand Wash (Πειραιάς) — χωρίς −3€ από 15/12/2026
   'b49fcbe5-d307-4f99-811a-6c07d60a677e', // Mr Car Wash Γαλάτσι (Πρωτοπαπαδάκη 81) — χωρίς −3€ από 21/12/2026
+  'f951d046-f050-45c3-aa68-d9278e0b3070', // Singh car wash (Δεμερτζή 23, Κερατσίνι) — χωρίς −3€ από 22/12/2026
 ])
 
 export function couponAllowedAt(locationId: string | null | undefined): boolean {
