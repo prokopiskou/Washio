@@ -15,6 +15,7 @@ import { startMapOpenLog } from '@/lib/map-open-log'
 import { funnel } from '@/lib/funnel'
 import { useWasherLeave, daysAhead } from '@/lib/use-washer-leave'
 import { useCouponCredit, couponDiscount, eur, couponExpiryLabel } from '@/lib/use-coupon-credit'
+import { giftLabel } from '@/lib/service-gift'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { applyPromo, promoAppliesTo } from '@/lib/promotions'
 import { selectionHaptic, errorHaptic } from '@/lib/haptics'
@@ -1941,6 +1942,7 @@ function MapPageContent() {
                     <div className="flex-1 min-w-0">
                       <p className="text-[10px] font-bold tracking-[1.2px] uppercase" style={{ color: '#8A6A0C' }}>{locale === 'en' ? 'Offer' : 'Προσφορά'} · {promoTag(p)}</p>
                       <p className="text-[14px] font-semibold text-washio-navy truncate">{translateCatalogName(s.name, locale)}</p>
+                      {giftLabel(s.id, locale) && <p className="text-[12px] font-bold text-green-700">🎁 + {giftLabel(s.id, locale)}</p>}
                       <p className="text-[11px]" style={{ color: '#8A6A0C' }}>{started ? (locale === 'en' ? `until ${Number(ed)} ${MON[Number(em) - 1]}` : `έως ${Number(ed)} ${MON[Number(em) - 1]}`) : (locale === 'en' ? `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}` : `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}`)}</p>
                     </div>
                     <div className="text-right shrink-0">
@@ -1979,6 +1981,7 @@ function MapPageContent() {
                       }`}
                       style={isSelected ? { background: 'linear-gradient(135deg, #16233A 0%, #10182A 100%)', boxShadow: '0 6px 16px rgba(16,24,42,0.20)' } : undefined}>
                       <p className={`text-xs font-semibold ${isSelected ? 'text-white' : 'text-washio-navy'}`}>{translateCatalogName(s.name, locale)}</p>
+                      {giftLabel(s.id, locale) && <p className={`text-[10px] font-bold leading-tight ${isSelected ? 'text-green-300' : 'text-green-700'}`}>🎁 + {locale === 'en' ? 'free wash' : 'δώρο πλύσιμο'}</p>}
                       {!carChoice ? (
                         <p className="text-[11px] mt-0.5 font-medium text-washio-cyan-dark">{locale === 'en' ? 'see price' : 'δες τιμή'}</p>
                       ) : s.is_range && promoForSvc(s) ? (

@@ -17,6 +17,7 @@ import { funnel } from '@/lib/funnel'
 import { useWasherLeave, daysAhead } from '@/lib/use-washer-leave'
 import { useCouponCredit, couponDiscount, eur, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { AppCouponHint } from '@/components/AppCouponHint'
+import { giftLabel } from '@/lib/service-gift'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { applyPromo, promoAppliesTo } from '@/lib/promotions'
 import { type WxDay, bestWashDay, isWet, wxEmoji, dayMeta } from '@/lib/weather'
@@ -580,6 +581,7 @@ export default function LocationPage() {
                   <span className="text-[30px] font-bold tracking-tight text-washio-cyan leading-none">€{eur(Number(priceFor(ds)) || 0)}</span>
                   {was && <span className="text-[13px] text-white/50 line-through">{was}</span>}
                 </p>
+                {giftLabel(ds.id, locale) && <p className="mt-2 text-[14px] font-bold text-green-300">🎁 + {giftLabel(ds.id, locale)}</p>}
                 <p className="mt-2 text-[12px] text-white/75 leading-snug">
                   {until ? (locale === 'en' ? `Until ${until}. ` : `Έως ${until}. `) : ''}{locale === 'en' ? 'Tell us your car and pick a time.' : 'Πες μας το όχημά σου και διάλεξε ώρα.'}
                 </p>
@@ -652,6 +654,7 @@ export default function LocationPage() {
                     <p className={`text-[15px] font-semibold tracking-tight ${selected ? 'text-white' : 'text-washio-navy'}`}>
                       {translateCatalogName(s.name, locale)}
                     </p>
+                    {giftLabel(s.id, locale) && <p className={`text-[12px] font-bold mt-0.5 ${selected ? 'text-green-300' : 'text-green-700'}`}>🎁 + {giftLabel(s.id, locale)}</p>}
                     {s.description && (
                       <p className={`text-xs mt-0.5 ${selected ? 'text-white/60' : 'text-gray-500'}`}>
                         {s.description} · {formatDuration(s.display_duration_minutes && s.display_duration_minutes > 0 ? s.display_duration_minutes : s.duration_minutes, locale)}
