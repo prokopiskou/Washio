@@ -133,7 +133,7 @@ export async function prepareBookingCharge<T = undefined>(
     addonLines.push({ n: String(ad?.name || 'Πρόσθετο').slice(0, 40), p: pr })
   }
   // Δώρο υπηρεσίας (lib/service-gift) → γραμμή €0 στην κράτηση.
-  { const g = giftFor(serviceId); if (g) addonLines.push({ n: g.line.slice(0, 40), p: 0 }) }
+  { const g = giftFor(serviceId); if (g) for (const l of g.lines) addonLines.push({ n: l.slice(0, 40), p: 0 }) }
   if (!(amount > 0)) return { ok: false, error: 'Μη έγκυρο ποσό', status: 400 }
 
   // Ο κωδικός κράτησης φτιάχνεται ΕΔΩ — το fulfill τον χρησιμοποιεί και η επιβεβαίωση τον δείχνει αμέσως.

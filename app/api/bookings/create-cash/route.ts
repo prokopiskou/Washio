@@ -205,7 +205,7 @@ export async function POST(req: NextRequest) {
       }
     }
     // Δώρο υπηρεσίας (lib/service-gift) → γραμμή €0 στην κράτηση, να το βλέπει το πλυντήριο.
-    { const g = giftFor(serviceId); if (g) addonLines.push({ name: g.line, price: 0 }) }
+    { const g = giftFor(serviceId); if (g) for (const l of g.lines) addonLines.push({ name: l, price: 0 }) }
 
     if (!(amount > 0)) {
       return NextResponse.json({ error: 'Μη έγκυρο ποσό' }, { status: 400 })
