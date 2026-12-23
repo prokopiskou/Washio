@@ -31,6 +31,7 @@ const T = {
     aH: '3. Στατιστικά (με συγκατάθεση)', aP: 'Μας δείχνουν πώς χρησιμοποιείται το Washio ώστε να το βελτιώνουμε. Χωρίς συγκατάθεση, το Google Analytics λειτουργεί χωρίς cookies (Consent Mode) και δεν σε αναγνωρίζει.',
     a: [
       ['_ga, _ga_*', 'Google Analytics', 'Στατιστικά χρήσης', '2 έτη'],
+      ['ph_*_posthog', 'PostHog (ΕΕ)', 'Στατιστικά χρήσης και ανώνυμη καταγραφή οθόνης σε χάρτη/κράτηση (τα πεδία κρύβονται)', '1 έτος'],
     ] as Row[],
     mH: '4. Διαφήμιση (με συγκατάθεση)', mP: 'Μετράμε την αποτελεσματικότητα των διαφημίσεών μας στο Facebook/Instagram. Μόνο με συγκατάθεση στέλνουμε στη Meta στοιχεία όπως κρυπτογραφημένο (hash) email και τις κρατήσεις σου. Στην εφαρμογή ισχύει το ίδιο με το web: μόνο με τη συγκατάθεσή σου, από τον server μας. Στο iPhone χρειάζεται επιπλέον να το επιτρέψεις στο παράθυρο της Apple («Να επιτρέπεται η παρακολούθηση;»).',
     m: [
@@ -66,6 +67,7 @@ const T = {
     aH: '3. Analytics (with consent)', aP: 'Show us how Washio is used so we can improve it. Without consent, Google Analytics runs cookieless (Consent Mode) and does not identify you.',
     a: [
       ['_ga, _ga_*', 'Google Analytics', 'Usage statistics', '2 years'],
+      ['ph_*_posthog', 'PostHog (EU)', 'Usage statistics and anonymous screen recording on map/booking (form fields hidden)', '1 year'],
     ] as Row[],
     mH: '4. Advertising (with consent)', mP: 'Measure the effectiveness of our Facebook/Instagram ads. Only with consent do we send Meta data such as your hashed email and bookings. In the app the same rule as the web applies: only with your consent, from our server. On iPhone you must also allow it in Apple’s prompt (“Allow tracking?”).',
     m: [
