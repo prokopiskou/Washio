@@ -10,6 +10,7 @@ import { GuestPushPrompt } from "@/components/GuestPushPrompt";
 import { Analytics } from "@vercel/analytics/next";
 import { AnalyticsScripts } from "@/components/AnalyticsScripts";
 import { CookieBanner } from "@/components/CookieBanner";
+import { PostHogInit } from "@/components/PostHogInit";
 import { LanguageProvider } from "@/lib/i18n";
 import { GetAppButton } from "@/components/GetAppButton";
 import { NativePushOnboard } from "@/components/NativePushOnboard";
@@ -68,6 +69,7 @@ export default function RootLayout({
           <Analytics />
           <AnalyticsScripts />
           <CookieBanner />
+          <PostHogInit />
         </LanguageProvider>
       </body>
     </html>
