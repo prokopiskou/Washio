@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { CacChart, type CacDay } from '@/components/admin/CacChart'
-import { RetentionCard, type Cohort, type AppFunnel } from '@/components/admin/RetentionCard'
+import { RetentionCard, type Cohort, type AppFunnel, type Repeat } from '@/components/admin/RetentionCard'
 
 // Admin → «Μετρήσεις»: πορεία ανά μέρα + ημερολόγιο αλλαγών με αυτόματο «πριν / μετά».
 type Day = {
@@ -23,7 +23,7 @@ const TONE = { good: 'bg-green-50 text-green-700', bad: 'bg-red-50 text-red-700'
 const AREAS = ['χάρτης', 'checkout', 'κουπόνι', 'διαφημίσεις', 'πλυντήρια', 'άλλο']
 
 export function MetricsPanel() {
-  const [data, setData] = useState<{ daily: Day[]; meta?: { ok: boolean; error?: string }; changes: Change[]; cac?: CacDay[]; retention?: Cohort[]; app?: AppFunnel } | null>(null)
+  const [data, setData] = useState<{ daily: Day[]; meta?: { ok: boolean; error?: string }; changes: Change[]; cac?: CacDay[]; retention?: Cohort[]; app?: AppFunnel; repeat?: Repeat } | null>(null)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [title, setTitle] = useState(''); const [area, setArea] = useState('χάρτης')
@@ -97,7 +97,7 @@ export function MetricsPanel() {
             disabled={!spendDay || !spendAmt} className="h-9 px-3 rounded-lg bg-gray-900 text-white text-[12px] font-semibold disabled:opacity-40">Αποθήκευση</button>
         </div>
       </div>
-      <RetentionCard rows={data.retention || []} app={data.app} />
+      <RetentionCard rows={data.retention || []} app={data.app} repeat={data.repeat} />
       <CacChart days={data.cac || []} />
 
       {/* Ημερολόγιο αλλαγών */}

@@ -45,16 +45,16 @@ export async function GET() {
     return { ...c, days, before, after, rows, verdict: verdict(c.area, rows, days) }
   }))
   const rows = await platformBookings()
-  return NextResponse.json({ daily, meta, changes: evaluated, cac: await cacSeries(rows), retention: retentionCohorts(rows), app: await appFunnel() })
+  return NextResponse.json({ daily, meta, changes: evaluated, cac: await cacSeries(rows), retention: retentionCohorts(rows), repeat: repeatStats(rows), app: await appFunnel() })
 }
 
-type BRow = { user_id: string | null; location_id: string | null; created_at: string; status?: string; slot_date?: string; checked_in_at?: string | null; profiles: { email?: string | null } | null }
+type BRow = { id: string; user_id: string | null; location_id: string | null; created_at: string; status?: string; slot_date?: string; checked_in_at?: string | null; profiles: { email?: string | null } | null }
 
 // Κρατήσεις app (όχι χειροκίνητες, όχι ακυρωμένες, όχι ομάδα) — με σειρά.
 async function platformBookings(): Promise<BRow[]> {
   const rows: BRow[] = []
   for (let from = 0; from < 100000; from += 1000) {
-    const { data, error } = await db.from('bookings').select('user_id, location_id, created_at, status, slot_date, checked_in_at, profiles(email)')
+    const { data, error } = await db.from('bookings').select('id, user_id, location_id, created_at, status, slot_date, checked_in_at, profiles(email)')
       .or('source.is.null,source.eq.platform').neq('status', 'cancelled')
       .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, from + 999)
     if (error) break
@@ -76,19 +76,41 @@ function retentionCohorts(all: BRow[]) {
   const byUser = new Map<string, BRow[]>()
   for (const b of rows) if (b.user_id) { const a = byUser.get(b.user_id) || []; a.push(b); byUser.set(b.user_id, a) }
   const monday = (t: number) => { const d = new Date(t); const wd = (d.getUTCDay() + 6) % 7; return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - wd)).toISOString().slice(0, 10) }
-  const coh = new Map<string, { users: number; r30: number; n30: number; r60: number; n60: number; same: number; any: number }>()
-  for (const list of byUser.values()) {
+  // Όλες οι κρατήσεις κάθε χρήστη (και μελλοντικές), χωρίς no-show — για «ήδη ξανάκλεισαν».
+  const allBy = new Map<string, BRow[]>()
+  for (const b of all) if (b.user_id && b.status !== 'no_show') { const a = allBy.get(b.user_id) || []; a.push(b); allBy.set(b.user_id, a) }
+  const coh = new Map<string, { users: number; r30: number; n30: number; r60: number; n60: number; same: number; any: number; soFar: number }>()
+  for (const [uid, list] of byUser.entries()) {
     const first = Date.parse(list[0].created_at)
     const later = list.filter(b => Date.parse(b.created_at) > first)
     const k = monday(first)
-    const c = coh.get(k) || { users: 0, r30: 0, n30: 0, r60: 0, n60: 0, same: 0, any: 0 }
+    const c = coh.get(k) || { users: 0, r30: 0, n30: 0, r60: 0, n60: 0, same: 0, any: 0, soFar: 0 }
     c.users++
+    const firstSlot = list[0].slot_date || ''
+    if ((allBy.get(uid) || []).some(b => b.id !== list[0].id && (b.slot_date || '') >= firstSlot)) c.soFar++
     if (now - first >= 30 * 864e5) { c.n30++; if (later.some(b => Date.parse(b.created_at) <= first + 30 * 864e5)) c.r30++ }
     if (now - first >= 60 * 864e5) { c.n60++; if (later.some(b => Date.parse(b.created_at) <= first + 60 * 864e5)) c.r60++ }
     if (later.length) { c.any++; if (later.some(b => b.location_id === list[0].location_id)) c.same++ }
     coh.set(k, c)
   }
   return [...coh.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12).map(([week, c]) => ({ week, ...c }))
+}
+
+// Επαναλαμβανόμενοι: % κρατήσεων (7 / 30 μέρες) από πελάτες που είχαν ήδη κλείσει πριν μέσα από το Washio,
+// και πόσοι πελάτες έχουν ≥2 κρατήσεις (χωρίς ακυρωμένες / no-show).
+function repeatStats(all: BRow[]) {
+  const rows = all.filter(b => b.user_id && b.status !== 'no_show')
+  const seen = new Set<string>(), count = new Map<string, number>()
+  const now = Date.now()
+  const w = { b7: 0, r7: 0, b30: 0, r30: 0 }
+  for (const b of rows) { // ήδη ταξινομημένα κατά created_at
+    const uid = b.user_id as string, t = Date.parse(b.created_at), rep = seen.has(uid)
+    if (now - t <= 7 * 864e5) { w.b7++; if (rep) w.r7++ }
+    if (now - t <= 30 * 864e5) { w.b30++; if (rep) w.r30++ }
+    seen.add(uid); count.set(uid, (count.get(uid) || 0) + 1)
+  }
+  const customers = count.size, repeaters = [...count.values()].filter(n => n >= 2).length
+  return { ...w, customers, repeaters }
 }
 
 // CAC: ανά μέρα (Ελλάδα) — κόστος διαφήμισης, κρατήσεις app (χωρίς ακυρωμένες / ομάδα),
