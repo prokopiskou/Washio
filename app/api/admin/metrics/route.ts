@@ -4,6 +4,7 @@ import { createClient as createServerClient } from '@/lib/supabase/server'
 import { isAdminEmail } from '@/lib/admins'
 import { windowStats, compare, verdict, logChange } from '@/lib/metrics'
 import { isInternalEmail } from '@/lib/internal'
+import { syncMetaSpend } from '@/lib/meta-spend'
 
 // Admin → «Μετρήσεις»
 //  GET  → { daily[], changes[] (με πριν/μετά + ετυμηγορία) }
@@ -19,10 +20,16 @@ async function adminUser() {
 
 export async function GET() {
   if (!(await adminUser())) return NextResponse.json({ error: 'Μόνο για admin' }, { status: 403 })
-  const [{ data: daily, error: dErr }, { data: changes }] = await Promise.all([
+  // Κόστος διαφήμισης αυτόματα από το Meta (κάθε 20' το πολύ) — πριν διαβάσουμε τα νούμερα.
+  const meta = await syncMetaSpend(db)
+  const [{ data: dailyRaw, error: dErr }, { data: changes }, { data: acq }] = await Promise.all([
     db.rpc('metrics_daily', { p_days: 21 }),
     db.from('change_log').select('*').order('at', { ascending: false }).limit(25),
+    db.rpc('metrics_acq', { p_days: 21 }),
   ])
+  // Εγγραφές / από διαφήμιση / κρατήσεις από διαφήμιση / μέσο καλάθι (supabase/metrics_acq.sql)
+  const acqBy = new Map(((acq || []) as { d: string }[]).map(a => [String(a.d), a]))
+  const daily = ((dailyRaw || []) as { d: string }[]).map(x => ({ ...(acqBy.get(String(x.d)) || {}), ...x }))
   if (dErr) return NextResponse.json({ error: 'Τρέξε το supabase/metrics.sql — ' + dErr.message }, { status: 500 })
   const now = Date.now()
   const evaluated = await Promise.all((changes || []).slice(0, 15).map(async (c: { id: string; at: string; title: string; area: string | null; source: string }) => {
@@ -38,7 +45,7 @@ export async function GET() {
     return { ...c, days, before, after, rows, verdict: verdict(c.area, rows, days) }
   }))
   const rows = await platformBookings()
-  return NextResponse.json({ daily: daily || [], changes: evaluated, cac: await cacSeries(rows), retention: retentionCohorts(rows), app: await appFunnel() })
+  return NextResponse.json({ daily, meta, changes: evaluated, cac: await cacSeries(rows), retention: retentionCohorts(rows), app: await appFunnel() })
 }
 
 type BRow = { user_id: string | null; location_id: string | null; created_at: string; status?: string; slot_date?: string; checked_in_at?: string | null; profiles: { email?: string | null } | null }

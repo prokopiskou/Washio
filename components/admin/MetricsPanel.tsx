@@ -9,6 +9,7 @@ type Day = {
   d: string; map_open: number; washer_open: number; picker_open: number; car_picked: number; service_select: number; book_click: number
   booking_page: number; pay_click: number; bookings: number; cancelled: number; no_show: number; scanned: number; card: number
   commission: number; ad_spend: number
+  signups?: number; ad_signups?: number; ad_bookings?: number; ad_new_bookings?: number; ad_commission?: number; gmv?: number; avg_basket?: number | null
 }
 type Row = { key: string; label: string; before: number | null; after: number | null; nBefore: number; nAfter: number; z: number; sig: boolean; better: boolean }
 type Change = { id: string; at: string; title: string; area: string | null; source: string; days: number; rows: Row[]; verdict: { text: string; tone: 'good' | 'bad' | 'wait' | 'flat' } }
@@ -22,7 +23,7 @@ const TONE = { good: 'bg-green-50 text-green-700', bad: 'bg-red-50 text-red-700'
 const AREAS = ['χάρτης', 'checkout', 'κουπόνι', 'διαφημίσεις', 'πλυντήρια', 'άλλο']
 
 export function MetricsPanel() {
-  const [data, setData] = useState<{ daily: Day[]; changes: Change[]; cac?: CacDay[]; retention?: Cohort[]; app?: AppFunnel } | null>(null)
+  const [data, setData] = useState<{ daily: Day[]; meta?: { ok: boolean; error?: string }; changes: Change[]; cac?: CacDay[]; retention?: Cohort[]; app?: AppFunnel } | null>(null)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [title, setTitle] = useState(''); const [area, setArea] = useState('χάρτης')
@@ -49,18 +50,20 @@ export function MetricsPanel() {
 
   return (
     <div className="space-y-4">
+      <AdsSummary days={days} meta={data.meta} />
       {/* Πρώτο: πορεία ανά μέρα με % σε κάθε βήμα (χάρτης → πλυντήριο → υπηρεσία → «Κλείσε» → checkout → κράτηση). */}
       {/* Πορεία ανά μέρα */}
       <div className="rounded-2xl border border-gray-200 bg-white p-4">
         <p className="text-[15px] font-bold text-gray-900">Πορεία ανά μέρα</p>
         <p className="text-[12px] text-gray-500 mt-0.5">Μοναδικοί επισκέπτες σε κάθε βήμα · % = από το προηγούμενο βήμα.</p>
         <div className="mt-3 overflow-x-auto">
-          <table className="text-[12px] min-w-[880px] w-full">
+          <table className="text-[12px] min-w-[1180px] w-full">
             <thead><tr className="text-gray-400 border-b border-gray-100">
               <th className="text-left font-medium py-1 pr-2">Μέρα</th>
               <th className={th}>Χάρτης</th><th className={th}>Πλυντ.</th><th className={th}>Όχημα</th><th className={th}>Υπηρ.</th><th className={th}>«Κλείσε»</th>
               <th className={th}>Checkout</th><th className={th}>Κρατήσεις</th><th className={th}>Κάρτα</th><th className={th}>Ακυρ.</th><th className={th}>Δεν ήρθαν</th>
-              <th className={th}>Προμήθεια</th><th className={th}>Διαφήμιση</th><th className={th}>€/κράτηση</th>
+              <th className={th}>Καλάθι</th><th className={th}>Προμήθεια</th><th className={th}>Διαφήμιση</th><th className={th}>€/κράτηση</th>
+              <th className={th}>Εγγραφές</th><th className={th}>Κρατ. ads</th><th className={th}>€/κρατ. ads</th>
             </tr></thead>
             <tbody>{days.map(x => (
               <tr key={x.d} className="border-b border-gray-50">
@@ -75,15 +78,19 @@ export function MetricsPanel() {
                 <td className={td}>{pct(x.card, x.bookings)}</td>
                 <td className={td}>{x.cancelled}</td>
                 <td className={td}>{x.no_show}</td>
+                <td className={td}>{x.avg_basket ? eur(Number(x.avg_basket)) : '—'}</td>
                 <td className={td}>{eur(x.commission)}</td>
                 <td className={td}>{x.ad_spend ? eur(x.ad_spend) : '—'}</td>
-                <td className={td}>{x.ad_spend && x.bookings ? eur(x.ad_spend / x.bookings) : '—'}</td>
+                <td className={td}>{x.ad_spend && x.bookings ? eur(x.ad_spend / Math.max(1, x.bookings - x.cancelled)) : '—'}</td>
+                <td className={td}>{x.signups ?? '—'} {x.ad_signups ? <span className="text-gray-400">({x.ad_signups} ads)</span> : null}</td>
+                <td className={td}>{x.ad_bookings ?? '—'}</td>
+                <td className={td}>{x.ad_spend && x.ad_bookings ? eur(x.ad_spend / x.ad_bookings) : '—'}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-gray-500">Κόστος διαφήμισης:</span>
+          <span className="text-[12px] text-gray-500">Κόστος διαφήμισης (έρχεται αυτόματα από το Meta · διόρθωση χειροκίνητα):</span>
           <input type="date" value={spendDay} onChange={e => setSpendDay(e.target.value)} className="h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
           <input value={spendAmt} onChange={e => setSpendAmt(e.target.value)} inputMode="decimal" placeholder="€" className="w-24 h-9 px-2 rounded-lg border border-gray-200 text-[13px]" />
           <button onClick={async () => { if (await post({ action: 'spend', day: spendDay, amount: Number(String(spendAmt).replace(',', '.')) })) setSpendAmt('') }}
@@ -136,6 +143,56 @@ export function MetricsPanel() {
       </div>
 
       {err && <p className="text-[12px] text-red-600">{err}</p>}
+    </div>
+  )
+}
+
+// Σύνοψη διαφημίσεων + μέσο καλάθι: Σήμερα / Χθες / 7 μέρες / 21 μέρες.
+function AdsSummary({ days, meta }: { days: Day[]; meta?: { ok: boolean; error?: string } }) {
+  const sum = (list: Day[]) => {
+    const t = { spend: 0, bookings: 0, signups: 0, adSignups: 0, adBookings: 0, adNew: 0, adFee: 0, fee: 0, gmv: 0 }
+    for (const x of list) {
+      t.spend += Number(x.ad_spend) || 0; t.bookings += (x.bookings || 0) - (x.cancelled || 0)
+      t.signups += x.signups || 0; t.adSignups += x.ad_signups || 0; t.adBookings += x.ad_bookings || 0; t.adNew += x.ad_new_bookings || 0
+      t.adFee += Number(x.ad_commission) || 0; t.fee += Number(x.commission) || 0; t.gmv += Number(x.gmv) || 0
+    }
+    return t
+  }
+  const cols = [
+    { k: 'Σήμερα', v: sum(days.slice(0, 1)) },
+    { k: 'Χθες', v: sum(days.slice(1, 2)) },
+    { k: '7 μέρες', v: sum(days.slice(0, 7)) },
+    { k: '21 μέρες', v: sum(days.slice(0, 21)) },
+  ]
+  const div = (a: number, b: number) => b ? eur(a / b) : '—'
+  const rows: { l: string; f: (t: ReturnType<typeof sum>) => string; hint?: string }[] = [
+    { l: 'Κόστος διαφήμισης', f: t => t.spend ? eur(t.spend) : '—' },
+    { l: 'Εγγραφές (από ads)', f: t => `${t.signups} (${t.adSignups})` },
+    { l: '€ / εγγραφή ads', f: t => div(t.spend, t.adSignups) },
+    { l: 'Κρατήσεις από ads', f: t => `${t.adBookings}`, hint: 'κρατήσεις χρηστών που ήρθαν από link διαφήμισης' },
+    { l: '€ / κράτηση ads', f: t => div(t.spend, t.adBookings) },
+    { l: 'Κρατήσεις (όλες)', f: t => `${t.bookings}` },
+    { l: '€ / κράτηση (όλες)', f: t => div(t.spend, t.bookings) },
+    { l: 'Μέσο καλάθι', f: t => div(t.gmv, t.bookings), hint: 'μέση αξία κράτησης (χωρίς ακυρωμένες)' },
+    { l: 'Προμήθεια (όλες)', f: t => eur(t.fee) },
+    { l: 'Προμήθεια ads / κόστος', f: t => t.spend ? `${(t.adFee / t.spend).toFixed(2).replace('.', ',')}×` : '—', hint: '>1× = οι διαφημίσεις βγάζουν τα λεφτά τους από την 1η κράτηση' },
+  ]
+  const th = 'text-right font-medium px-2 py-1 whitespace-nowrap'
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-white p-4">
+      <p className="text-[15px] font-bold text-gray-900">Διαφημίσεις & μέσο καλάθι</p>
+      <p className="text-[12px] text-gray-500 mt-0.5">Κόστος από το Meta (αυτόματα){meta && !meta.ok ? <span className="text-red-600"> · δεν ενημερώθηκε από το Meta ({meta.error}) — <a href="/api/admin/meta-connect" className="underline font-semibold">Σύνδεση Meta</a></span> : ''}.</p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="text-[13px] w-full min-w-[520px]">
+          <thead><tr className="text-gray-400 border-b border-gray-100"><th className="text-left font-medium py-1"></th>{cols.map(c => <th key={c.k} className={th}>{c.k}</th>)}</tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.l} className="border-b border-gray-50">
+              <td className="py-1.5 pr-2 text-gray-600 whitespace-nowrap" title={r.hint}>{r.l}</td>
+              {cols.map(c => <td key={c.k} className="text-right px-2 py-1.5 whitespace-nowrap font-semibold text-gray-900">{r.f(c.v)}</td>)}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
     </div>
   )
 }
