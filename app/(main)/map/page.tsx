@@ -903,14 +903,16 @@ function MapPageContent() {
     loadRating()
   }, [selectedLocation])
 
-  // Λωρίδα ημερών (14): όταν η επιλεγμένη μέρα είναι πιο πέρα (π.χ. οι πρώτες γεμάτες), φέρ' τη στο κέντρο.
+  // Λωρίδα ημερών (14): ξεκινά από την ΠΡΩΤΗ διαθέσιμη μέρα (οι γεμάτες/κλειστές πριν από αυτή μένουν αριστερά, με swipe).
   useEffect(() => {
     const box = dayStripRef.current
-    const el = box?.querySelector<HTMLElement>('[data-sel="1"]')
-    if (!box || !el) return
-    const b = box.getBoundingClientRect(), r = el.getBoundingClientRect()
-    box.scrollTo({ left: Math.max(0, box.scrollLeft + (r.left - b.left) - b.width / 2 + r.width / 2), behavior: 'smooth' })
-  }, [sheetDate, activeDate, selectedLocation?.id, selectedService])
+    if (!box) return
+    const first = box.querySelector<HTMLElement>('button:not([disabled])')
+    if (!first) return
+    const b = box.getBoundingClientRect(), r = first.getBoundingClientRect()
+    // Αφήνουμε να φαίνεται λίγο η προηγούμενη (γκρι) μέρα, για να καταλαβαίνει ότι υπάρχουν κι άλλες αριστερά.
+    box.scrollTo({ left: Math.max(0, box.scrollLeft + (r.left - b.left) - 28), behavior: 'smooth' })
+  }, [dayAvail, selectedLocation?.id, selectedService])
   // Νέο πλυντήριο → το βελάκι των υπηρεσιών ξαναφαίνεται.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setSvcAtEnd(false) }, [selectedLocation?.id])
