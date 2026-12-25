@@ -453,7 +453,10 @@ function MapPageContent() {
   const [dayAvail, setDayAvail] = useState<{ key: string; map: Record<string, 'closed' | 'full' | 'free'> } | null>(null)
   const dowOf = (ymd: string) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
   // Κυριακή (τα περισσότερα κλειστά) και σήμερα μετά τις 17:00 δεν προτείνονται.
-  const bestYmd = bestWashDay(wx, ymd => dowOf(ymd) === 0 || (ymd === getTodayValue() && athensMinutesOfDay() >= 17 * 60))
+  // + μέρες που το επιλεγμένο πλυντήριο είναι γεμάτο/κλειστό (π.χ. Kristos 28/12) — «Ιδανική» μόνο αν κλείνεται.
+  const availNow = dayAvail && selectedLocation && dayAvail.key.startsWith(`${selectedLocation.id}|`) ? dayAvail.map : null
+  const bestYmd = bestWashDay(wx, ymd => dowOf(ymd) === 0 || (ymd === getTodayValue() && athensMinutesOfDay() >= 17 * 60)
+    || (!!availNow?.[ymd] && availNow[ymd] !== 'free'))
   const selWx = wxBy.get(selectedDate)
   // Sheet πλυντηρίου: αλλαγή μέρας από τη λωρίδα (σήμερα → «Τώρα»).
   // Λωρίδα ημερών (14 μέρες, swipe)
