@@ -583,7 +583,9 @@ export default function LocationPage() {
                 </p>
                 {giftLabel(ds.id, locale) && <p className="mt-2 text-[14px] font-bold text-green-300">🎁 + {giftLabel(ds.id, locale)}</p>}
                 <p className="mt-2 text-[12px] text-white/75 leading-snug">
-                  {until ? (locale === 'en' ? `Until ${until}. ` : `Έως ${until}. `) : ''}{locale === 'en' ? 'Tell us your car and pick a time.' : 'Πες μας το όχημά σου και διάλεξε ώρα.'}
+                  {until ? (dp.by_booking_date
+                    ? (locale === 'en' ? `Book by ${until} (appointment can be later). ` : `Για κρατήσεις έως ${until} (το ραντεβού μπορεί να είναι και μετά). `)
+                    : (locale === 'en' ? `Until ${until}. ` : `Έως ${until}. `)) : ''}{locale === 'en' ? 'Tell us your car and pick a time.' : 'Πες μας το όχημά σου και διάλεξε ώρα.'}
                 </p>
               </button>
             )

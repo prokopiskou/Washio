@@ -1953,7 +1953,10 @@ function MapPageContent() {
                       <p className="text-[10px] font-bold tracking-[1.2px] uppercase" style={{ color: '#8A6A0C' }}>{locale === 'en' ? 'Offer' : 'Προσφορά'} · {promoTag(p)}</p>
                       <p className="text-[14px] font-semibold text-washio-navy truncate">{translateCatalogName(s.name, locale)}</p>
                       {giftLabel(s.id, locale) && <p className="text-[12px] font-bold text-green-700">🎁 + {giftLabel(s.id, locale)}</p>}
-                      <p className="text-[11px]" style={{ color: '#8A6A0C' }}>{started ? (locale === 'en' ? `until ${Number(ed)} ${MON[Number(em) - 1]}` : `έως ${Number(ed)} ${MON[Number(em) - 1]}`) : (locale === 'en' ? `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}` : `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}`)}</p>
+                      <p className="text-[11px]" style={{ color: '#8A6A0C' }}>{started && p.by_booking_date ? (locale === 'en'
+                        ? `book by ${t.wkd[dowOf(p.ends_on)]} ${Number(ed)} ${MON[Number(em) - 1]} (appointment can be later)`
+                        : `για κρατήσεις έως ${t.wkd[dowOf(p.ends_on)]} ${Number(ed)} ${MON[Number(em) - 1]} (το ραντεβού μπορεί να είναι και μετά)`)
+                        : started ? (locale === 'en' ? `until ${Number(ed)} ${MON[Number(em) - 1]}` : `έως ${Number(ed)} ${MON[Number(em) - 1]}`) : (locale === 'en' ? `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}` : `${Number(sd)} ${MON[Number(sm) - 1]} – ${Number(ed)} ${MON[Number(em) - 1]}`)}</p>
                     </div>
                     <div className="text-right shrink-0">
                       {!s.is_range && lp > np && <p className="text-[12px] line-through text-gray-400 leading-none">€{eur(lp)}</p>}
