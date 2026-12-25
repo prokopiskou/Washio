@@ -456,6 +456,8 @@ function MapPageContent() {
   const bestYmd = bestWashDay(wx, ymd => dowOf(ymd) === 0 || (ymd === getTodayValue() && athensMinutesOfDay() >= 17 * 60))
   const selWx = wxBy.get(selectedDate)
   // Sheet πλυντηρίου: αλλαγή μέρας από τη λωρίδα (σήμερα → «Τώρα»).
+  // Λωρίδα ημερών (14 μέρες, swipe)
+  const dayStripRef = useRef<HTMLDivElement | null>(null)
   const pickSheetDay = (ymd: string) => {
     selectionHaptic()
     userPickedSlotRef.current = false
@@ -898,6 +900,14 @@ function MapPageContent() {
     loadRating()
   }, [selectedLocation])
 
+  // Λωρίδα ημερών (14): όταν η επιλεγμένη μέρα είναι πιο πέρα (π.χ. οι πρώτες γεμάτες), φέρ' τη στο κέντρο.
+  useEffect(() => {
+    const box = dayStripRef.current
+    const el = box?.querySelector<HTMLElement>('[data-sel="1"]')
+    if (!box || !el) return
+    const b = box.getBoundingClientRect(), r = el.getBoundingClientRect()
+    box.scrollTo({ left: Math.max(0, box.scrollLeft + (r.left - b.left) - b.width / 2 + r.width / 2), behavior: 'smooth' })
+  }, [sheetDate, activeDate, selectedLocation?.id, selectedService])
   // Νέο πλυντήριο → το βελάκι των υπηρεσιών ξαναφαίνεται.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setSvcAtEnd(false) }, [selectedLocation?.id])
@@ -911,7 +921,7 @@ function MapPageContent() {
     let cancelled = false
     const compute = (data: NextCache) => {
       const map: Record<string, 'closed' | 'full' | 'free'> = {}
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 14; i++) {
         const d = addDaysYmd(from, i)
         const dow = weekdayMon1FromYmd(d)
         const computed = computeSlots({
@@ -2011,15 +2021,15 @@ function MapPageContent() {
               )}
               </div>}
 
-              {/* Μέρες + καιρός (7 μέρες) — η «Ιδανική» με αχνό πλαίσιο */}
+              {/* Μέρες + καιρός (14 μέρες, swipe) — η «Ιδανική» με αχνό πλαίσιο */}
               {selectedService && !giftMode && (() => {
                 const cur = sheetDate || activeDate
-                const days = stripDays.slice(0, 7)
+                const days = stripDays // 14 μέρες — swipe δεξιά για τις επόμενες
                 const curWx = wxBy.get(cur)
                 const wet = isWet(curWx)
                 return (
                   <>
-                    <div className="flex gap-1.5 overflow-x-auto scrollbar-hide -mx-1 px-1 pt-2.5 pb-1 mb-1">
+                    <div ref={dayStripRef} className="flex gap-1.5 overflow-x-auto scrollbar-hide overscroll-x-contain touch-pan-x -mx-5 px-5 scroll-px-5 pt-2.5 pb-1 mb-1" style={{ WebkitOverflowScrolling: 'touch' }}>
                       {days.map(ymd => {
                         const sel = ymd === cur
                         const w = wxBy.get(ymd)
@@ -2027,7 +2037,7 @@ function MapPageContent() {
                         const av = dayAvail && dayAvail.key === `${selectedLocation.id}|${selectedService}` ? dayAvail.map[ymd] : undefined
                         const off = av === 'closed' || av === 'full'
                         return (
-                          <button key={ymd} onClick={() => { if (!off) pickSheetDay(ymd) }} disabled={off} aria-disabled={off}
+                          <button key={ymd} data-sel={sel ? '1' : undefined} onClick={() => { if (!off) pickSheetDay(ymd) }} disabled={off} aria-disabled={off}
                             className={`relative shrink-0 w-[46px] h-[62px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all ${
                               off ? 'bg-gray-50 border-gray-100 text-gray-300'
                                 : sel ? 'bg-washio-navy border-washio-navy text-white'
