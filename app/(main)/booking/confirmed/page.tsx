@@ -442,7 +442,7 @@ function ConfirmedContent() {
                 className="w-full rounded-xl bg-white border border-gray-200 text-gray-900 text-[15px] font-semibold tracking-tight flex items-center justify-center gap-2"
                 style={{ height: 52 }}
               >
-                🔁 Αλλαγή ώρας
+                🔁 Αλλαγή ώρας/μέρας
               </button>
             )}
             <button
