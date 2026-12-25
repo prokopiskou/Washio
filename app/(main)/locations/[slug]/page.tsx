@@ -343,6 +343,47 @@ export default function LocationPage() {
     return () => { alive = false }
   }, [location?.id])
 
+  // Διαθεσιμότητα ανά μέρα του μήνα που φαίνεται (για την επιλεγμένη υπηρεσία): γεμάτες/κλειστές
+  // φαίνονται γκρι και δεν πατιούνται — όχι «πάτα 28 → δεν υπάρχει ώρα».
+  const [dayAvail, setDayAvail] = useState<{ key: string; map: Record<string, 'closed' | 'full' | 'free'> } | null>(null)
+  const availKey = location ? `${location.id}|${selectedServiceDuration}|${viewYear}-${viewMonth}` : ''
+  useEffect(() => {
+    if (!location || !locationHours.length) return
+    const ds = getDatesForMonth(viewYear, viewMonth)
+    if (!ds.length) return
+    const from = ymdFromLocalDate(ds[0]), to = ymdFromLocalDate(ds[ds.length - 1])
+    const key = availKey
+    let alive = true
+    ;(async () => {
+      const supabase = createClient()
+      const [{ data: excs }, { data: bks }] = await Promise.all([
+        supabase.from('location_hours_exceptions').select('exception_date, periods, is_closed, closed_from, closed_to')
+          .eq('location_id', location.id).gte('exception_date', from).lte('exception_date', to),
+        supabase.rpc('busy_slots', { p_from: from, p_to: to, p_location: location.id }),
+      ])
+      if (!alive) return
+      const map: Record<string, 'closed' | 'full' | 'free'> = {}
+      const today = athensToday()
+      for (const d of ds) {
+        const ymd = ymdFromLocalDate(d)
+        const computed = computeSlots({
+          dayHours: locationHours.find(h => h.day_of_week === jsDayToSupabase(d.getDay())) || null,
+          exception: ((excs || []) as { exception_date: string }[]).find(e => e.exception_date === ymd) as unknown as HoursException,
+          bookings: ((bks || []) as (OccupancyBooking & { slot_date?: string })[]).filter(b => b.slot_date === ymd),
+          capacity: Math.max(1, Number(location.capacity) || 1),
+          durationMinutes: selectedServiceDuration,
+          isToday: ymd === today,
+          nowMinutes: athensMinutesOfDay(),
+        })
+        map[ymd] = computed.some(x => x.available) ? 'free' : computed.length === 0 ? 'closed' : 'full'
+      }
+      setDayAvail({ key, map })
+    })()
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availKey, locationHours])
+  const availMap = dayAvail && dayAvail.key === availKey ? dayAvail.map : null
+
   const dates = getDatesForMonth(viewYear, viewMonth)
   const wxBy = new Map(wx.map(d => [d.date, d]))
   const closedOn = (ymd: string) => {
@@ -352,7 +393,7 @@ export default function LocationPage() {
     return !h || !!h.is_closed
   }
   // Σήμερα μετά τις 17:00 δεν προτείνεται (λίγες/καθόλου ώρες).
-  const skipDay = (ymd: string) => closedOn(ymd) || (ymd === athensToday() && athensMinutesOfDay() >= 17 * 60)
+  const skipDay = (ymd: string) => closedOn(ymd) || (ymd === athensToday() && athensMinutesOfDay() >= 17 * 60) || (!!availMap?.[ymd] && availMap[ymd] !== 'free')
   const bestYmd = locationHours.length ? bestWashDay(wx, skipDay) : null
   const selYmd = ymdFromLocalDate(selectedDate)
   const selWx = wxBy.get(selYmd)
@@ -731,12 +772,17 @@ export default function LocationPage() {
               const ymd = ymdFromLocalDate(d)
               const w = wxBy.get(ymd)
               const best = ymd === bestYmd
+              const av = availMap?.[ymd]
+              const off = av === 'closed' || av === 'full'
               return (
                 <button
                   key={i}
-                  onClick={() => { userPickedDateRef.current = true; setSelectedDate(d); setSelectedSlot(null); lightTap(); funnel('date_select', { locationId: location?.id, meta: { src: 'page', ...dayMeta(ymd, athensToday(), bestYmd, w) } }) }}
+                  disabled={off} aria-disabled={off}
+                  onClick={() => { if (off) return; userPickedDateRef.current = true; setSelectedDate(d); setSelectedSlot(null); lightTap(); funnel('date_select', { locationId: location?.id, meta: { src: 'page', ...dayMeta(ymd, athensToday(), bestYmd, w) } }) }}
                   className={`relative shrink-0 w-14 ${w ? 'h-[84px]' : 'h-[72px]'} rounded-[14px] border flex flex-col items-center justify-center gap-0.5 transition-all ${
-                    selected
+                    off
+                      ? 'bg-gray-50 border-gray-100 text-gray-300'
+                      : selected
                       ? 'border-washio-cyan text-white'
                       : best
                       ? 'bg-washio-cyan/5 border-dashed border-washio-cyan/60 text-washio-navy'
@@ -753,10 +799,12 @@ export default function LocationPage() {
                   >
                     {DAYS_JS_L[locale][d.getDay()]}
                   </span>
-                  <span className={`text-[20px] font-semibold tracking-tight ${selected ? 'text-white' : isSunday ? 'text-gray-400' : 'text-washio-navy'}`}>
+                  <span className={`text-[20px] font-semibold tracking-tight ${off ? 'text-gray-300 line-through' : selected ? 'text-white' : isSunday ? 'text-gray-400' : 'text-washio-navy'}`}>
                     {d.getDate()}
                   </span>
-                  {w && (
+                  {off ? (
+                    <span className="text-[9px] font-semibold leading-none text-gray-400">{av === 'closed' ? (locale === 'en' ? 'closed' : 'κλειστό') : (locale === 'en' ? 'full' : 'γεμάτο')}</span>
+                  ) : w && (
                     <span className={`text-[13px] leading-none ${isWet(w) && !selected ? 'opacity-90' : ''}`} aria-label={w.kind}>
                       {wxEmoji(w.kind)}
                     </span>
