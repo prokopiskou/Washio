@@ -4,6 +4,7 @@ import { sendSms, smsConfigured, toMsisdn, smsText, isGsm7 } from '@/lib/sms'
 import { alertCritical } from '@/lib/alert'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { isAdminEmail } from '@/lib/admins'
+import { sendPush } from '@/lib/push'
 
 // SMS υπενθύμιση πριν το ραντεβού — κόβει τα «Δεν ήρθε».
 //  • ~2 ώρες πριν (slot σε 100–140'), μόνο 08:00–20:59 ώρα Ελλάδας.
@@ -94,6 +95,65 @@ async function isGuest(userId: string | null): Promise<boolean> {
   } catch { return false }
 }
 
+// ── Βιολογικός: υπενθύμιση 24 ώρες πριν (push + SMS) σε ΟΛΟΥΣ (όχι μόνο επισκέπτες) ──
+// Μόνο ο μεγάλος βιολογικός (όνομα «Βιολογικ…», διάρκεια ≥ 60'), όχι το παιδικό κάθισμα.
+// Παράθυρο: ραντεβού σε 23–25 ώρες· κρατήσεις φτιαγμένες ≥ 26 ώρες πριν το ραντεβού (οι πρόσφατες το θυμούνται).
+// Μία φορά ανά κράτηση (bookings.bio_reminder_sent — supabase/bio_reminder.sql). Η 2ωρη SMS συνεχίζει κανονικά.
+type BioRow = Row & { services: { name?: string; duration_minutes?: number } | null }
+function bioSmsText(time: string, place: string, ref: string, mapsUrl?: string | null): string {
+  const code = String(ref || '').replace(/^WS-/i, '')
+  const direct = String(mapsUrl || '').trim().replace(/^http:\/\//i, 'https://')
+  const link = /^https:\/\/maps\.app\.goo\.gl\/\w+$/i.test(direct) ? direct : `washio.gr/m/${code}`
+  const MAX = 158
+  const name = (place || 'το πλυντήριο').trim().replace(/\s+/g, ' ')
+  const variants: [string, string][] = [
+    ['Υπενθύμιση: αύριο στις ' + time + ' έχεις βιολογικό καθαρισμό στο ', '. Χάρτης: '],
+    ['Αύριο ' + time + ' βιολογικός στο ', '. Χάρτης: '],
+  ]
+  for (const [h, m] of variants) if (h.length + name.length + m.length + link.length <= MAX) return h + name + m + link
+  const [h, m] = variants[1]
+  return h + name.slice(0, MAX - h.length - m.length - link.length - 1).trimEnd() + '…' + m + link
+}
+async function bioReminders(now: Date, dry: boolean) {
+  const from = athensParts(new Date(now.getTime() + 23 * 3600_000))
+  const to = athensParts(new Date(now.getTime() + 25 * 3600_000))
+  const sel = 'id, booking_ref, user_id, slot_date, slot_start_time, created_at, customer_phone, locations(name, google_maps_url), profiles(phone), services(name, duration_minutes)'
+  const base = () => admin.from('bookings').select(sel).eq('status', 'confirmed').eq('source', 'platform').eq('bio_reminder_sent', false)
+  const parts = from.date === to.date
+    ? [base().eq('slot_date', from.date).gte('slot_start_time', from.time).lte('slot_start_time', to.time)]
+    : [base().eq('slot_date', from.date).gte('slot_start_time', from.time), base().eq('slot_date', to.date).lte('slot_start_time', to.time)]
+  const rows: BioRow[] = []
+  for (const q of parts) { const { data, error } = await q; if (error) return { error: error.message }; rows.push(...((data || []) as unknown as BioRow[])) }
+  const out = { candidates: 0, push: 0, sms: 0, preview: [] as { ref: string; time: string; text: string }[] }
+  for (const r of rows) {
+    const svc = r.services
+    if (!/^βιολογικ/i.test(String(svc?.name || '').trim()) || Number(svc?.duration_minutes || 0) < 60) continue
+    const slotAt = new Date(`${r.slot_date}T${String(r.slot_start_time).slice(0, 5)}:00+02:00`).getTime()
+    if (slotAt - Date.parse(r.created_at) < 26 * 3600_000) continue
+    out.candidates++
+    const time = String(r.slot_start_time || '').slice(0, 5)
+    const place = r.locations?.name || ''
+    const text = bioSmsText(time, place, r.booking_ref, r.locations?.google_maps_url)
+    if (dry) { out.preview.push({ ref: r.booking_ref, time, text: smsText(text) }); continue }
+    const { data: claimed } = await admin.from('bookings').update({ bio_reminder_sent: true }).eq('id', r.id).eq('bio_reminder_sent', false).select('id')
+    if (!claimed || claimed.length === 0) continue
+    if (r.user_id) {
+      await sendPush(r.user_id, {
+        title: 'Αύριο: βιολογικός καθαρισμός',
+        body: `Στις ${time} στο ${place}. Αν δεν μπορείς, άλλαξε ώρα/μέρα από την κράτησή σου.`,
+        url: `/profile/bookings/${r.id}`,
+      }).then(() => { out.push++ }).catch(() => null)
+    }
+    const phone = [r.profiles?.phone, r.customer_phone].find(p => p && toMsisdn(p)) || ''
+    if (toMsisdn(phone) && smsConfigured()) {
+      const s = await sendSms(phone, smsText(text))
+      if (s.ok) out.sms++
+      else await alertCritical('Αποτυχία SMS βιολογικού (24h)', `booking: ${r.booking_ref}\n${s.error || s.skipped || ''}`).catch(() => null)
+    }
+  }
+  return out
+}
+
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   const cronOk = !!process.env.CRON_SECRET && req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`
@@ -162,5 +222,6 @@ export async function GET(req: NextRequest) {
       await alertCritical('Αποτυχία SMS υπενθύμισης', `booking: ${row.booking_ref}\n${r.error || r.skipped || ''}`).catch(() => null)
     }
   }
-  return NextResponse.json({ ok: true, ...stats, ...(dry ? { preview } : {}) })
+  const bio = await bioReminders(now, sp.get('dry') === '1').catch(e => ({ error: String(e) }))
+  return NextResponse.json({ ok: true, ...stats, ...(dry ? { preview } : {}), bio })
 }
