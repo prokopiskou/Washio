@@ -1,3 +1,4 @@
+import { DEPOSIT_REFUND_HOURS } from '@/lib/deposit'
 import { NextRequest, NextResponse } from 'next/server'
 import { isReviewerEmail } from '@/lib/internal'
 import Stripe from 'stripe'
@@ -33,8 +34,11 @@ function cancellationEmailHtml(data: {
   refundAmount: string
   isPartial: boolean
   isCash?: boolean
+  depositKept?: number
 }) {
-  const refundBox = data.isCash
+  const refundBox = (data.depositKept || 0) > 0
+    ? `<p style="color: #555; font-size: 12px; margin: 0; line-height: 1.6;">Η ακύρωση έγινε λιγότερο από 24 ώρες πριν το ραντεβού, οπότε η προκαταβολή <strong>€${Number(data.depositKept).toFixed(2)}</strong> δεν επιστρέφεται.</p>`
+    : data.isCash
     ? `<p style="color: #555; font-size: 12px; margin: 0; line-height: 1.6;">Η κράτηση ήταν με πληρωμή στο πλυντήριο — δεν υπάρχει καμία χρέωση.</p>`
     : `<p style="color: #E53E3E; font-size: 12px; margin: 0; line-height: 1.6;">
             💳 ${data.isPartial ? 'Μερική επιστροφή' : 'Πλήρης επιστροφή'} <strong>€${data.refundAmount}</strong> εντός <strong>5-7 εργάσιμων ημερών</strong>.
@@ -89,7 +93,7 @@ export async function POST(req: NextRequest) {
       .select(`
         id, booking_ref, slot_date, slot_start_time, total_amount,
         stripe_payment_intent_id, user_id, location_id, service_id,
-        status, refund_amount, stripe_payment_status, source, coupon_amount,
+        status, refund_amount, stripe_payment_status, source, coupon_amount, deposit_amount,
         locations(name, owner_id),
         services(name)
       `)
@@ -131,7 +135,8 @@ export async function POST(req: NextRequest) {
     //    (δεν υπάρχει επιστροφή χρημάτων· μετά την έναρξη ισχύει το no-show),
     //  • κάρτα → έως 2 ώρες πριν.
     if (isCustomer && !admin && !isOwner) {
-      const payAtVenue = String(booking.stripe_payment_status) === 'pay_at_venue' || !booking.stripe_payment_intent_id
+      // Προκαταβολή βιολογικού: ακύρωση έως την ώρα του ραντεβού (επιστροφή μόνο ≥ 24 ώρες πριν).
+      const payAtVenue = String(booking.stripe_payment_status) === 'pay_at_venue' || String(booking.stripe_payment_status) === 'deposit' || !booking.stripe_payment_intent_id
       const limitH = payAtVenue ? 0 : 2
       const slotMs = athensEpoch(String(booking.slot_date), String(booking.slot_start_time || '00:00'))
       if (slotMs - Date.now() < limitH * 60 * 60 * 1000) {
@@ -150,8 +155,15 @@ export async function POST(req: NextRequest) {
     const isCardPaid = !!booking.stripe_payment_intent_id && !nonCard.includes(String(ps))
 
     // Ποσό επιστροφής: μόνο admin ορίζει custom/partial. Πελάτης/ιδιοκτήτης = πλήρης.
-    const totalAmount = Number(booking.total_amount)
+    // Προκαταβολή (lib/deposit): πληρώθηκε ΜΟΝΟ το deposit. Πελάτης: επιστροφή αν ακυρώνει ≥ 24 ώρες πριν,
+    // αλλιώς κρατιέται. Admin: πλήρης επιστροφή του deposit (ή custom ποσό).
+    const isDeposit = String(ps) === 'deposit'
+    const depositPaid = Number((booking as { deposit_amount?: number | null }).deposit_amount) || 0
+    const hoursLeft = (athensEpoch(String(booking.slot_date), String(booking.slot_start_time || '00:00')) - Date.now()) / 3600_000
+    const totalAmount = isDeposit ? depositPaid : Number(booking.total_amount)
     let finalRefundAmount = isCardPaid ? totalAmount : 0
+    if (isDeposit && !admin && hoursLeft < DEPOSIT_REFUND_HOURS) finalRefundAmount = 0
+    const depositKept = isDeposit && finalRefundAmount === 0 ? depositPaid : 0
     if (admin && isCardPaid && refundAmount != null) {
       finalRefundAmount = Number(refundAmount)
     }
@@ -167,7 +179,7 @@ export async function POST(req: NextRequest) {
       .update({
         status: 'cancelled',
         cancellation_reason: reason || (admin ? 'admin_refund' : isOwner ? 'owner_cancelled' : 'customer_cancelled'),
-        cancellation_details: details || (isPartial ? `Μερική επιστροφή €${finalRefundAmount}` : isCardPaid ? 'Πλήρης επιστροφή' : 'Ακύρωση (χωρίς χρέωση)'),
+        cancellation_details: details || (isPartial ? `Μερική επιστροφή €${finalRefundAmount}` : depositKept > 0 ? `Προκαταβολή €${depositKept} κρατήθηκε (<24 ώρες)` : isCardPaid ? 'Πλήρης επιστροφή' : 'Ακύρωση (χωρίς χρέωση)'),
         cancelled_at: new Date().toISOString(),
       })
       .eq('id', bookingId)
@@ -228,7 +240,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Καταγραφή ποσού/κατάστασης πληρωμής (μετρητά: μένει όπως ήταν, refund 0).
-    if (isCardPaid) {
+    // Προκαταβολή που κρατήθηκε: το status μένει 'deposit' (refund 0) → φαίνεται στην εκκαθάριση.
+    if (isCardPaid && !(isDeposit && finalRefundAmount === 0)) {
       await supabase
         .from('bookings')
         .update({
@@ -342,6 +355,7 @@ export async function POST(req: NextRequest) {
             refundAmount: finalRefundAmount.toFixed(2),
             isPartial: !!isPartial,
             isCash: !isCardPaid,
+            depositKept,
           }),
         })
       } catch (emailErr: unknown) {

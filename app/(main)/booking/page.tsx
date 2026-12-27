@@ -25,6 +25,7 @@ import { choiceFromModel, addToGarage, useCarChoice } from '@/lib/car-choice'
 import { useCouponCredit, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { cardBonusFor } from '@/lib/card-bonus'
+import { isDepositService, depositFor } from '@/lib/deposit'
 import { giftLabel } from '@/lib/service-gift'
 import { flattenRange } from '@/lib/range-price'
 import { couponChannelOk, inNativeApp } from '@/lib/app-coupon'
@@ -226,8 +227,10 @@ function MapThumb() {
   )
 }
 
-function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh, packBuy, onPayStart }: {
+function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, formattedDate, slotTime, clientSecret, plate, bookingRef, serviceFee, dateIso, durMin, locId, cc, veh, packBuy, onPayStart, deposit = 0, rangeText = '' }: {
   dateIso: string; durMin: number; locId: string; cc?: string
+  deposit?: number // προκαταβολή βιολογικού (lib/deposit): total = deposit, baseTotal = πλήρης τιμή
+  rangeText?: string
   serviceFee: number
   total: number
   baseTotal: number
@@ -331,7 +334,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
         clientSecret,
         confirmParams: {
           // Πακέτο: ΧΩΡΙΣ ref στο URL — η επιβεβαίωση ρωτά /api/packs/confirm-book (η ώρα κλείνει μετά την πληρωμή).
-          return_url: `${window.location.origin}/booking/confirmed?${packBuy ? 'method=packbuy' : `ref=${encodeURIComponent(bookingRef)}`}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent(total.toString())}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${veh === 'SUV' ? '&v=suv' : ''}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
+          return_url: `${window.location.origin}/booking/confirmed?${packBuy ? 'method=packbuy' : `ref=${encodeURIComponent(bookingRef)}`}&email=${encodeURIComponent(email)}&date=${encodeURIComponent(formattedDate)}&time=${encodeURIComponent(slotTime)}&service=${encodeURIComponent(service.name)}&plate=${encodeURIComponent(plate)}&total=${encodeURIComponent((deposit > 0 ? baseTotal : total).toString())}${deposit > 0 ? `&method=deposit&dep=${deposit}` : ''}&d=${encodeURIComponent(dateIso)}&dur=${durMin}&lid=${encodeURIComponent(locId)}${veh === 'SUV' ? '&v=suv' : ''}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`,
           // Κρύβουμε τα billing πεδία στο Element (fields: 'never') → ΠΡΕΠΕΙ να τα
           // περάσουμε εδώ, αλλιώς το Stripe πετάει σφάλμα. Δεν εμφανίζεται τίποτα
           // επιπλέον στη φόρμα.
@@ -425,8 +428,14 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
       <div className="rounded-[14px] bg-washio-cyan-light/60 border border-washio-border px-3.5 py-2.5 mb-3">
         <div className="flex justify-between items-center text-[12px] text-gray-500">
           <span>{translateCatalogName(service.name, cLocale)}</span>
-          <span>{eur2(baseTotal)}</span>
+          <span>{rangeText ? `€${rangeText}` : eur2(baseTotal)}</span>
         </div>
+        {deposit > 0 && (
+          <div className="flex justify-between items-center text-[12px] text-gray-500 mt-1">
+            <span>{cLocale === 'en' ? 'Pay at the car wash' : 'Υπόλοιπο στο πλυντήριο'}</span>
+            <span>{rangeText ? (cLocale === 'en' ? 'final price − deposit' : 'τελική τιμή − προκαταβολή') : eur2(Math.max(0, baseTotal - deposit))}</span>
+          </div>
+        )}
         {appliedCredit > 0 && (
           <div className="flex justify-between items-center text-[12px] font-medium text-green-600 mt-1">
             <span>{t.coupon}</span>
@@ -440,9 +449,12 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
           </div>
         )}
         <div className="flex justify-between items-center text-[13px] font-bold text-washio-navy mt-1.5 pt-1.5 border-t border-washio-border">
-          <span>{t.total}</span>
+          <span>{deposit > 0 ? (cLocale === 'en' ? 'Deposit now' : 'Προκαταβολή τώρα') : t.total}</span>
           <span>{eur2(total)}</span>
         </div>
+        {deposit > 0 && (
+          <p className="text-[11px] text-gray-500 mt-1.5">{cLocale === 'en' ? 'Free cancellation up to 24 hours before — the deposit is refunded automatically.' : 'Δωρεάν ακύρωση έως 24 ώρες πριν — η προκαταβολή επιστρέφεται αυτόματα.'}</p>
+        )}
       </div>
 
       <button
@@ -454,7 +466,7 @@ function CheckoutForm({ total, baseTotal, appliedCredit, email, phone, service, 
           t.processing
         ) : (
           <>
-            <span>{t.pay}</span>
+            <span>{deposit > 0 ? (cLocale === 'en' ? '🔒 Lock your time' : '🔒 Κλείδωσε την ώρα') : t.pay}</span>
             <span className="w-px h-4 bg-white/25" />
             <span>{eur2(total)}</span>
           </>
@@ -509,7 +521,7 @@ function BookingPageContent() {
   const [loyalty, setLoyalty] = useState<{ drops: number; need: number; rewardNext: boolean; amount: number } | null>(null)
   // Τρόπος πληρωμής: 'venue' (Κλείσε τώρα, πλήρωσε εκεί — default) ή 'card'.
   // Προεπιλογή πληρωμής + τέλος κάρτας: από το admin (app_settings → /api/checkout-config).
-  const [payMethod, setPayMethodRaw] = useState<'venue' | 'card'>('card')
+  const [payMethod, setPayMethodRaw] = useState<'venue' | 'card' | 'deposit'>('card')
   const [serviceFee, setServiceFee] = useState(0)
   const [payDefault, setPayDefault] = useState<'venue' | 'card'>('card')
   // Πάροχος κάρτας (admin → Checkout → Πάροχος): 'stripe' (φόρμα μέσα στη σελίδα) ή 'viva' (Smart Checkout).
@@ -525,7 +537,7 @@ function BookingPageContent() {
   const [buyPackId, setBuyPackIdRaw] = useState<string | null>(null)
   const [packBusy, setPackBusy] = useState(false)
   const payTouchedRef = useRef(false)
-  const setPayMethod = (m: 'venue' | 'card') => { payTouchedRef.current = true; setPayMethodRaw(m) }
+  const setPayMethod = (m: 'venue' | 'card' | 'deposit') => { payTouchedRef.current = true; setPayMethodRaw(m) }
   // Δεν ήρθε σε προηγούμενο ραντεβού → μόνο κάρτα (api/bookings/pay-rules · ελέγχεται και στον server).
   const [cardOnly, setCardOnly] = useState(false)
   useEffect(() => {
@@ -655,7 +667,8 @@ function BookingPageContent() {
   type IntentResult = { clientSecret?: string; customerSessionClientSecret?: string; bookingRef?: string; checkin?: string; appliedCredit?: number; error?: string }
 
   const fetchIntent = (serviceArg: Service, plateArg: string, addonsArg: string[]): Promise<IntentResult> => {
-    const key = JSON.stringify([serviceArg.id, locationId, dateStr, slotTime, plateArg, vehicleType, carModel, isTaxi, [...addonsArg].sort()])
+    const dep = payMethod === 'deposit'
+    const key = JSON.stringify([serviceArg.id, locationId, dateStr, slotTime, plateArg, vehicleType, carModel, isTaxi, [...addonsArg].sort(), dep])
     if (intentCacheRef.current?.key === key) return intentCacheRef.current.promise
     const promise: Promise<IntentResult> = fetch('/api/payments/create-intent', {
       method: 'POST',
@@ -673,6 +686,7 @@ function BookingPageContent() {
         isTaxi,
         addonIds: addonsArg,
         fromApp,
+        ...(dep ? { deposit: true } : {}),
       }),
     })
       .then(async res => {
@@ -712,7 +726,7 @@ function BookingPageContent() {
     // ΜΟΝΟ όταν έχει επιλέξει «Κάρτα»: πριν, κάθε συνδεδεμένος που άνοιγε τη σελίδα (και όσοι
     // πλήρωναν στο πλυντήριο) άνοιγε PaymentIntent → ψεύτικες «προσπάθειες πληρωμής» στο Stripe,
     // φουσκωμένα checkout_attempts και emails «δεν ολοκλήρωσες» σε όσους απλώς κοίταζαν.
-    if (!service || sessionLoading || showPayment || isGuest || payMethod !== 'card' || cardProvider === 'viva' || buyPackId) return
+    if (!service || sessionLoading || showPayment || isGuest || (payMethod !== 'card' && payMethod !== 'deposit') || (cardProvider === 'viva' && payMethod !== 'deposit') || buyPackId) return
     const t = setTimeout(() => { fetchIntent(service, plate, selectedAddons) }, 800)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -935,6 +949,15 @@ function BookingPageContent() {
   const noCredit = service?.is_range === true
   const rangeMin = service ? Number(vehicleType === 'SUV' ? service.price_min_suv : service.price_min) || 0 : 0
   const rangeMax = service ? Number(vehicleType === 'SUV' ? service.price_max_suv : service.price_max) || 0 : 0
+  // Προκαταβολή βιολογικού (lib/deposit): αντί για «Στο πλυντήριο» → «Κλείδωσε με €X» (κάρτα), υπόλοιπο εκεί.
+  const isBioDeposit = isDepositService(service)
+  const depositBase = isRange ? (rangeMin + rangeMax) / 2 : total
+  const depositAmt = isBioDeposit ? depositFor(depositBase) : 0
+  const depositRest = Math.max(0, total - depositAmt)
+  useEffect(() => {
+    if (!isBioDeposit) { if (payMethod === 'deposit') setPayMethodRaw('card'); return }
+    if (payMethod === 'venue' || (isRange && payMethod === 'card') || (!payTouchedRef.current && payMethod === 'card')) setPayMethodRaw('deposit')
+  }, [isBioDeposit, isRange, payMethod])
   // Χρέωση κάρτας = (τιμή − κουπόνι) + τέλος υπηρεσίας (μόνο κάρτα). Τα μετρητά
   // πληρώνουν την καθαρή τιμή στο κατάστημα. Το appliedCredit το γυρίζει το
   // create-intent (ισχύει μόνο σε Μέσα-Έξω ≥12€) — 0 μέχρι να απαντήσει.
@@ -951,7 +974,7 @@ function BookingPageContent() {
   const couponWouldApply = !loyaltyNow && !noCredit && couponOk && !couponBlock && isCreditEligible(total) ? computeRedeemable(walletCredit, total) : 0
   const couponPreview = channelOk ? couponWouldApply : 0
   // Κουπόνι ΚΑΙ στους δύο τρόπους πληρωμής (επαναφορά 20/11).
-  const creditFor = (_m: 'venue' | 'card') => loyaltyNow ? Math.min(loyalty!.amount, total) : couponPreview
+  const creditFor = (_m: 'venue' | 'card' | 'deposit') => loyaltyNow ? Math.min(loyalty!.amount, total) : couponPreview
   const previewCredit = creditFor(payMethod)
   // Έχει κουπόνι και δεν έχει αγγίξει τον τρόπο πληρωμής → προεπιλογή η κάρτα (μόνο εκεί ισχύει το −3€).
   // (20/11) Όχι αυτόματη αλλαγή σε κάρτα όταν υπάρχει κουπόνι: ο πελάτης διαλέγει μόνος του —
@@ -1200,7 +1223,7 @@ function BookingPageContent() {
     }
 
     // ── Viva: παραγγελία στον server → Smart Checkout (κάρτα / Apple Pay) → /pay/viva/ok ──
-    if (cardProvider === 'viva') {
+    if (cardProvider === 'viva' && payMethod !== 'deposit') {
       setVivaLoading(true)
       const durMin = Number(service.duration_minutes) || 60
       // Παράμετροι εμφάνισης για την επιβεβαίωση (ίδιες με το return_url της Stripe, χωρίς ref:
@@ -1280,12 +1303,12 @@ function BookingPageContent() {
 
   // Πάτημα «Κάρτα» → η φόρμα κάρτας ανοίγει ΑΜΕΣΩΣ (χωρίς δεύτερο πάτημα «Συνέχεια με κάρτα»).
   // «Στο πλυντήριο» → κλείνει η φόρμα. Επισκέπτης/ελλιπή στοιχεία → μόνο επιλογή (το κουμπί κάνει τα υπόλοιπα).
-  const pickPayMethod = (m: 'venue' | 'card') => {
+  const pickPayMethod = (m: 'venue' | 'card' | 'deposit') => {
     setPayMethod(m)
     if (m === 'venue' && buyPackId) setBuyPackIdRaw(null)
     if (m === 'venue') { if (showPayment) { setShowPayment(false); setClientSecret('') } return }
     // Viva = μετάβαση σε άλλη σελίδα → ΜΟΝΟ με το κουμπί, όχι με την επιλογή «Κάρτα».
-    if (cardProvider === 'viva' || buyPackId) return
+    if ((cardProvider === 'viva' && m !== 'deposit') || buyPackId) return
     if (!showPayment && canProceed && service && !guestRef.current && !cashLoading) { wantScrollRef.current = true; void openStripeForm(false) }
   }
 
@@ -1298,10 +1321,11 @@ function BookingPageContent() {
   // ── Η «Κάρτα» είναι επιλεγμένη → η φόρμα κάρτας φαίνεται ΑΜΕΣΩΣ (όχι μετά από 2ο πάτημα). ──
   // Αν αλλάξει κάτι που αλλάζει το ποσό ή τα στοιχεία της κράτησης (υπηρεσία, πρόσθετα, όχημα, πινακίδα),
   // η φόρμα ξαναστήνεται με νέο intent (debounce για την πληκτρολόγηση).
-  const payKey = JSON.stringify([service?.id || '', [...selectedAddons].sort(), vehicleType, carModel, isTaxi, plate.trim().toUpperCase()])
+  const payKey = JSON.stringify([service?.id || '', [...selectedAddons].sort(), vehicleType, carModel, isTaxi, plate.trim().toUpperCase(), payMethod === 'deposit'])
   const autoOpenKeyRef = useRef('')
   useEffect(() => {
-    if (payMethod !== 'card' || cardProvider !== 'stripe' || buyPackId || packActive || isRange || isGuest || sessionLoading || !service || !canProceed || cashLoading) return
+    const stripeOk = payMethod === 'deposit' || (payMethod === 'card' && cardProvider === 'stripe')
+    if (!stripeOk || buyPackId || packActive || (isRange && payMethod !== 'deposit') || isGuest || sessionLoading || !service || !canProceed || cashLoading) return
     if (showPayment && autoOpenKeyRef.current === payKey) return
     if (!showPayment && autoOpenKeyRef.current === payKey) return // ήδη δοκιμάστηκε (π.χ. σφάλμα) — όχι βρόχος
     const tm = setTimeout(() => {
@@ -1929,8 +1953,21 @@ function BookingPageContent() {
             )}
           </div>
 
+          {payMethod === 'deposit' && depositAmt > 0 && (
+            <div className="mt-3 mb-2 rounded-[14px] bg-washio-cyan-light/60 border border-washio-border px-3.5 py-2.5">
+              <div className="flex justify-between items-center text-[13px] font-bold text-washio-navy">
+                <span>🔒 {locale === 'en' ? 'Deposit now' : 'Προκαταβολή τώρα'}</span><span>{eur2(depositAmt)}</span>
+              </div>
+              <div className="flex justify-between items-center text-[12px] text-gray-500 mt-1">
+                <span>{locale === 'en' ? 'Pay at the car wash' : 'Υπόλοιπο στο πλυντήριο'}</span>
+                <span>{isRange ? (locale === 'en' ? 'final price − deposit' : 'τελική τιμή − προκαταβολή') : eur2(depositRest)}</span>
+              </div>
+            </div>
+          )}
           <p className="text-[11px] text-gray-400 text-center">
-            {payMethod === 'venue' ? t.freeCancelVenue : t.freeCancel}
+            {payMethod === 'deposit'
+              ? (locale === 'en' ? 'Free cancellation up to 24 hours before — the deposit is refunded automatically.' : 'Δωρεάν ακύρωση έως 24 ώρες πριν — η προκαταβολή επιστρέφεται αυτόματα.')
+              : payMethod === 'venue' ? t.freeCancelVenue : t.freeCancel}
           </p>
 
           {/* ── Έχει ήδη ραντεβού εδώ → «Μετέφερέ το σε αυτή την ώρα» (όχι νέα κράτηση + ακύρωση) ── */}
@@ -2024,14 +2061,19 @@ function BookingPageContent() {
 
           {/* Τρόπος πληρωμής — καθαρή επιλογή: στο πλυντήριο ή κάρτα */}
           {/* Μένει ορατό και όταν είναι ανοιχτή η φόρμα κάρτας → αλλαγή σε «Στο πλυντήριο» με ένα πάτημα. */}
-          {!isRange && !packActive && !buyPack && (
+          {(!isRange || isBioDeposit) && !packActive && !buyPack && (
             <div className="mt-5">
               <p className="text-[11px] font-bold text-washio-navy/70 tracking-[1.4px] uppercase mb-2">{t.payMethod}</p>
               <div className="grid grid-cols-2 gap-2.5">
-                {([
-                  ['venue', '💵', t.payAtVenue, t.payAtVenueSub],
-                  ['card', '💳', t.payByCard, t.payByCardSub],
-                ] as const).map(([key, icon, label, sub]) => {
+                {(isBioDeposit
+                  ? ([
+                    ['deposit', '🔒', locale === 'en' ? `Lock with ${eur2(depositAmt)}` : `Κλείδωσε με ${eur2(depositAmt)}`, locale === 'en' ? 'Rest at the car wash' : 'Υπόλοιπο στο πλυντήριο'] as const,
+                    ...(isRange ? [] : [['card', '💳', locale === 'en' ? 'Card · full amount' : 'Κάρτα · όλο το ποσό', t.payByCardSub] as const]),
+                  ])
+                  : ([
+                    ['venue', '💵', t.payAtVenue, t.payAtVenueSub] as const,
+                    ['card', '💳', t.payByCard, t.payByCardSub] as const,
+                  ])).map(([key, icon, label, sub]) => {
                   const active = payMethod === key
                   const locked = cardOnly && key === 'venue'
                   return (
@@ -2162,10 +2204,11 @@ function BookingPageContent() {
             }
           }}>
             <CheckoutForm
-              total={buyPack ? buyPack.price : cardTotal} baseTotal={total} appliedCredit={buyPack ? 0 : appliedCredit} packBuy={!!buyPack} onPayStart={buyPack ? undefined : trackCardStart} email={email} phone={phone} service={buyPack?.upgrade && buyPack.serviceName ? { ...service, name: buyPack.serviceName } : service}
+              total={buyPack ? buyPack.price : payMethod === 'deposit' ? depositAmt : cardTotal} baseTotal={payMethod === 'deposit' && isRange ? depositBase : total} appliedCredit={buyPack || payMethod === 'deposit' ? 0 : appliedCredit} packBuy={!!buyPack} onPayStart={buyPack ? undefined : trackCardStart} email={email} phone={phone} service={buyPack?.upgrade && buyPack.serviceName ? { ...service, name: buyPack.serviceName } : service}
               formattedDate={formattedDate} slotTime={slotTime}
-              clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={serviceFee}
+              clientSecret={clientSecret} plate={plate} bookingRef={bookingRef} serviceFee={payMethod === 'deposit' ? 0 : serviceFee}
               dateIso={dateStr} durMin={Number(service.duration_minutes) || 60} locId={String(locationId || '')} cc={checkinCc} veh={vehicleType}
+              deposit={payMethod === 'deposit' && !buyPack ? depositAmt : 0} rangeText={payMethod === 'deposit' && isRange ? `${rangeMin.toFixed(0)}–${rangeMax.toFixed(0)}` : ''}
             />
           </Elements>
 
@@ -2183,7 +2226,7 @@ function BookingPageContent() {
                 className="w-full h-14 bg-gray-100 text-gray-400 text-[14px] font-medium rounded-xl flex items-center justify-center">
                 {blockReason}
               </div>
-            ) : isRange ? (
+            ) : isRange && !isBioDeposit ? (
               <button
                 onClick={handleCashBooking}
                 disabled={cashLoading}
@@ -2209,15 +2252,15 @@ function BookingPageContent() {
                   </>
                 ) : (
                   <>
-                    <span>{payMethod === 'venue' ? t.bookPayThere : t.continueCard}</span>
+                    <span>{payMethod === 'deposit' ? (locale === 'en' ? '🔒 Lock with deposit' : '🔒 Κλείδωσε με προκαταβολή') : payMethod === 'venue' ? t.bookPayThere : t.continueCard}</span>
                     <span className="w-px h-4 bg-white/25" />
-                    <span>{eur2(payMethod === "venue" ? total - previewCredit : total - previewCredit + cardFee)}</span>
+                    <span>{eur2(payMethod === 'deposit' ? depositAmt : payMethod === "venue" ? total - previewCredit : total - previewCredit + cardFee)}</span>
                   </>
                 )}
               </button>
             )}
             <div className="flex items-center justify-center gap-1.5 mt-3">
-              {isRange ? (
+              {isRange && !isBioDeposit ? (
                 <p className="text-[11px] font-medium text-gray-400 text-center">{t.cashOnlyHint}</p>
               ) : payMethod === 'venue' && canProceed ? (
                 <p className="text-[11px] font-medium text-gray-400 text-center">{t.payThereHint}</p>

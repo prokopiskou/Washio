@@ -62,6 +62,7 @@ export async function POST(req: NextRequest) {
       payment_method_types: ['card'],
       ...(customerId ? { customer: customerId } : {}),
       metadata: p.meta,
+      ...(p.meta.deposit ? { description: `Προκαταβολή ${p.serviceName} · ${p.bookingRef}` } : {}),
     })
 
     await logCheckoutAttempt({ paymentId: paymentIntent.id, userId: p.user.id, email: p.user.email || null, serviceName: p.serviceName, meta: p.meta, amount: p.amount })
@@ -74,6 +75,7 @@ export async function POST(req: NextRequest) {
       checkin: checkinCode(p.bookingRef),
       appliedCredit: p.appliedCredit,
       serviceFee: p.serviceFeeEur,
+      deposit: Number(p.meta.deposit || 0) || undefined,
     })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Σφάλμα'

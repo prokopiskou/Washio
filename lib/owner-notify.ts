@@ -47,12 +47,21 @@ function ownerEmailHtml(data: {
   coupon?: number
   addons?: { name: string; price: number }[]
   rangeText?: string
+  deposit?: number
 }): string {
   const addonRows = (data.addons || []).map(a =>
     `<tr><td style="color:#999;padding:6px 0;border-bottom:1px solid #EFEFEF;">+ ${a.name}</td><td style="color:#0A0A0A;font-weight:500;text-align:right;padding:6px 0;border-bottom:1px solid #EFEFEF;">€${Number(a.price).toFixed(2)}</td></tr>`).join('')
   const coupon = Number(data.coupon || 0)
   const collect = (Number(data.total) - coupon).toFixed(2)
-  const payBox = data.rangeText
+  const dep = Number(data.deposit || 0)
+  const payBox = dep > 0
+    ? `<div style="background:#F0F7FF;border-radius:10px;padding:14px 16px;margin-bottom:24px;">
+         <p style="color:#1A6FD4;font-size:13px;margin:0;line-height:1.6;">
+           🔒 <strong>Προκαταβολή €${dep.toFixed(2)} πληρωμένη online</strong> (= η προμήθεια Washio).
+           <br/>💵 Εισπράττεις εσύ στο κατάστημα <strong>${data.rangeText ? `την τελική τιμή (εκτίμηση €${data.rangeText}) μείον €${dep.toFixed(2)}` : `€${Math.max(0, Number(data.total) - dep).toFixed(2)}`}</strong>.
+         </p>
+       </div>`
+    : data.rangeText
     ? `<div style="background:#FFF7ED;border-radius:10px;padding:14px 16px;margin-bottom:24px;">
          <p style="color:#B45309;font-size:13px;margin:0;line-height:1.6;">
            💵 <strong>Εκτίμηση επιτόπου: €${data.rangeText}.</strong> Η τελική τιμή ορίζεται από εσένα μετά τον έλεγχο του αυτοκινήτου· εισπράττεις στο κατάστημα.
@@ -119,6 +128,8 @@ export async function sendOwnerBookingEmail(
     couponAmount?: number
     /** Υπηρεσία εύρους (π.χ. «50–80»): δείχνουμε το εύρος, όχι τον μέσο όρο. */
     rangeText?: string
+    /** Προκαταβολή βιολογικού (lib/deposit) — πληρωμένη online. */
+    deposit?: number
   }
 ): Promise<void> {
   try {
@@ -158,6 +169,7 @@ export async function sendOwnerBookingEmail(
         coupon: args.couponAmount || 0,
         addons: args.addons || [],
         rangeText: args.rangeText,
+        deposit: args.deposit,
       }),
     })
   } catch (e) {

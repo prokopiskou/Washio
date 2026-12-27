@@ -335,6 +335,13 @@ export default function AdminPage() {
       }
       // 'refunded' → 0
       if (refund > 0) refunded += refund
+      // Προκαταβολή βιολογικού (lib/deposit): το deposit το έχει η Washio, το υπόλοιπο το εισέπραξε το πλυντήριο.
+      // No-show / ακύρωση < 24 ώρες: το deposit το κρατά η Washio → δεν μπαίνει στην εκκαθάριση.
+      if (ps === 'deposit' && done) {
+        const dep = Number(b.deposit_amount) || 0
+        onlineKept += dep
+        cashGross += Math.max(0, amt - (Number(b.coupon_amount) || 0) - dep)
+      }
       if (ps === 'pay_at_venue' && done) {
         // Το πλυντήριο εισπράττει τιμή − κουπόνι· η προμήθεια υπολογίζεται σε αυτό.
         const cp = Number(b.coupon_amount) || 0
@@ -989,6 +996,7 @@ export default function AdminPage() {
                                   const ps = String(b.stripe_payment_status || '')
                                   if (b.source === 'manual' || ps === 'external') return null
                                   const pay = ps === 'pay_at_venue' ? { t: '💵 Μετρητά', c: 'bg-amber-50 text-amber-700' }
+                                    : ps === 'deposit' ? { t: `🔒 Προκαταβολή €${Number(b.deposit_amount || 0).toFixed(0)}`, c: 'bg-blue-50 text-blue-700' }
                                     : ps === 'paid' ? { t: '💳 Κάρτα', c: 'bg-blue-50 text-blue-700' }
                                     : ps === 'refunded' ? { t: '💳 Κάρτα · επιστράφηκε', c: 'bg-gray-100 text-gray-500' }
                                     : ps === 'partially_refunded' ? { t: '💳 Κάρτα · μερική επιστροφή', c: 'bg-gray-100 text-gray-500' }

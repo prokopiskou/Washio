@@ -12,7 +12,7 @@ import { useCatalogName } from '@/lib/catalog-i18n'
 export type CheckinBooking = {
   bookingId: string; ref: string; status: string; date: string; time: string; duration: number
   service: string; addons: string[]; plate: string; car: string; name: string; phone: string
-  pay: 'card' | 'cash' | 'manual' | 'pack' | 'other'; collect: number; range?: string | null; location: string; checkedInAt?: string
+  pay: 'card' | 'cash' | 'manual' | 'pack' | 'deposit' | 'other'; collect: number; deposit?: number; range?: string | null; location: string; checkedInAt?: string
 }
 export type CheckinResult = { ok: boolean; already?: boolean; wasNoShow?: boolean; error?: string; booking?: CheckinBooking }
 
@@ -65,6 +65,12 @@ export function CheckinResultCard({ res, onNext, nextLabel = 'Σκάναρε ε�
           {b.pay === 'cash' && (
             <div className="px-4 py-3" style={{ background: '#FFEDD5' }}>
               <p className="text-[15px] font-bold" style={{ color: '#C2410C' }}>{b.range ? `💵 Εκτίμηση επιτόπου €${b.range}` : `💵 Εισπράττεις €${b.collect.toFixed(2)}`}</p>
+            </div>
+          )}
+          {b.pay === 'deposit' && (
+            <div className="px-4 py-3" style={{ background: '#FFEDD5' }}>
+              <p className="text-[12px] font-semibold" style={{ color: '#0F7A5C' }}>🔒 Προκαταβολή €{Number(b.deposit || 0).toFixed(2)} πληρωμένη</p>
+              <p className="text-[15px] font-bold mt-0.5" style={{ color: '#C2410C' }}>{b.range ? `💵 Εκτίμηση €${b.range} μείον €${Number(b.deposit || 0).toFixed(0)}` : `💵 Εισπράττεις €${b.collect.toFixed(2)}`}</p>
             </div>
           )}
           {b.pay === 'card' && (

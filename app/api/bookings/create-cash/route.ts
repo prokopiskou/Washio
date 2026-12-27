@@ -1,3 +1,4 @@
+import { isDepositService } from '@/lib/deposit'
 import { hadNoShow, NO_SHOW_CARD_MSG } from '@/lib/no-show-guard'
 import { giftFor } from '@/lib/service-gift'
 import { flattenRange } from '@/lib/range-price'
@@ -135,7 +136,7 @@ export async function POST(req: NextRequest) {
     // αλλιώς κλείνεις στο Α με την (φτηνότερη) τιμή του Β ή με απενεργοποιημένη.
     const { data: service, error: serviceErr } = await admin
       .from('services')
-      .select('id, name, price, price_moto, price_suv, is_range, price_min, price_max, price_min_suv, price_max_suv')
+      .select('id, name, price, price_moto, price_suv, is_range, price_min, price_max, price_min_suv, price_max_suv, duration_minutes')
       .eq('id', serviceId)
       .eq('location_id', locationId)
       .eq('is_active', true)
@@ -164,6 +165,10 @@ export async function POST(req: NextRequest) {
     const promoRow = await activePromotionFor(admin, serviceId, slotDate, baseForPromo)
     const promo = svc.is_range === true ? (promoRow?.discount_type === 'fixed' ? promoRow : null) : promoRow
     const isRange = svc.is_range === true && !promo
+    // Βιολογικός: μόνο με προκαταβολή κάρτας (lib/deposit) — όχι «πλήρωσε εκεί».
+    if (isDepositService(service as { name?: string; duration_minutes?: number })) {
+      return NextResponse.json({ error: 'Για τον βιολογικό, κλείδωσε την ώρα με προκαταβολή κάρτας.', depositRequired: true }, { status: 409 })
+    }
     // Δεν ήρθε σε προηγούμενο ραντεβού → μόνο κάρτα (lib/no-show-guard). Εξαίρεση: υπηρεσίες εύρους
     // (τιμή στο πλυντήριο, δεν πληρώνονται online) — εκεί θα μπει προκαταβολή.
     if (!isRange && await hadNoShow(admin, user)) return NextResponse.json({ error: NO_SHOW_CARD_MSG, cardOnly: true }, { status: 409 })

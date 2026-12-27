@@ -279,7 +279,7 @@ export default function BookingDetailPage() {
 
       const { data } = await supabase
         .from('bookings')
-        .select(`id, booking_ref, slot_date, slot_start_time, status, total_amount, service_price, coupon_amount, car_plate, stripe_payment_intent_id, stripe_payment_status, created_at, location_id, service_id, duration_minutes, locations(id, slug, name, address, city, lat, lng, extra_instructions), services(name, ${RANGE_SVC_COLS})`)
+        .select(`id, booking_ref, slot_date, slot_start_time, status, total_amount, service_price, coupon_amount, car_plate, stripe_payment_intent_id, stripe_payment_status, deposit_amount, created_at, location_id, service_id, duration_minutes, locations(id, slug, name, address, city, lat, lng, extra_instructions), services(name, ${RANGE_SVC_COLS})`)
         .eq('id', bookingId)
         .single()
 
@@ -339,7 +339,11 @@ export default function BookingDetailPage() {
 
   // === CANCEL ===
   // Πληρωμή στο πλυντήριο (μετρητά) → ακύρωση οποιαδήποτε στιγμή πριν το ραντεβού · κάρτα → έως 2 ώρες (ίδιο με τον server).
-  const payAtVenue = !!booking && ((booking as { stripe_payment_status?: string | null }).stripe_payment_status === 'pay_at_venue' || !booking.stripe_payment_intent_id)
+  // Προκαταβολή βιολογικού: ακύρωση έως την ώρα (όπως τα μετρητά) — επιστροφή μόνο ≥ 24 ώρες πριν.
+  const depositPaid = Number((booking as { deposit_amount?: number | null } | null)?.deposit_amount) || 0
+  const isDepositBk = !!booking && (booking as { stripe_payment_status?: string | null }).stripe_payment_status === 'deposit'
+  const depositRefundable = isDepositBk && !!booking && (new Date(`${booking.slot_date}T${String(booking.slot_start_time || '00:00').slice(0, 5)}:00+02:00`).getTime() - Date.now()) >= 24 * 3600_000
+  const payAtVenue = !!booking && ((booking as { stripe_payment_status?: string | null }).stripe_payment_status === 'pay_at_venue' || isDepositBk || !booking.stripe_payment_intent_id)
   const cancelLimitH = payAtVenue ? 0 : 2
   const handleCancelClick = () => {
     if (!booking) return
@@ -657,7 +661,11 @@ export default function BookingDetailPage() {
             <InfoRow
               icon={<CreditCard size={18} strokeWidth={1.75} />}
               label={t.total}
-              value={rangeLabel(booking.total_amount, booking.services as RangeSvc, (booking as { service_price?: number | null }).service_price)
+              value={isDepositBk
+                ? (locale === 'en'
+                  ? `Deposit €${depositPaid.toFixed(2)} paid · rest at the car wash`
+                  : `Προκαταβολή €${depositPaid.toFixed(2)} ✓ · υπόλοιπο ${rangeLabel(booking.total_amount, booking.services as RangeSvc, (booking as { service_price?: number | null }).service_price) ? 'μετά την εκτίμηση' : '€' + Math.max(0, Number(booking.total_amount || 0) - depositPaid).toFixed(2)} στο πλυντήριο`)
+                : rangeLabel(booking.total_amount, booking.services as RangeSvc, (booking as { service_price?: number | null }).service_price)
                 ? `€${rangeLabel(booking.total_amount, booking.services as RangeSvc, (booking as { service_price?: number | null }).service_price)} (${locale === 'en' ? 'final price after inspection' : 'τελική τιμή μετά την εκτίμηση'})`
                 : Number(booking.coupon_amount) > 0
                 ? `€${Math.max(0, Number(booking.total_amount || 0) - Number(booking.coupon_amount)).toFixed(2)} (κουπόνι −€${Number(booking.coupon_amount).toFixed(0)})`
@@ -1027,7 +1035,11 @@ export default function BookingDetailPage() {
 
                 <div className="bg-gray-50 rounded-xl p-4 mb-5 text-xs text-gray-600 leading-relaxed">
                   {/* Μετρητά (χωρίς stripe intent) → ΚΑΜΙΑ αναφορά σε επιστροφή χρημάτων. */}
-                  {booking.stripe_payment_intent_id ? (
+                  {isDepositBk ? (
+                    <p>{depositRefundable
+                      ? (locale === 'en' ? `• Your €${depositPaid.toFixed(2)} deposit will be refunded within 5-7 business days` : `• Η προκαταβολή €${depositPaid.toFixed(2)} επιστρέφεται εντός 5-7 εργάσιμων ημερών`)
+                      : (locale === 'en' ? `• Less than 24 hours before: the €${depositPaid.toFixed(2)} deposit is not refunded` : `• Λιγότερο από 24 ώρες πριν: η προκαταβολή €${depositPaid.toFixed(2)} δεν επιστρέφεται`)}</p>
+                  ) : booking.stripe_payment_intent_id ? (
                     <p>{t.refundNote1}<strong>{t.refundDays}</strong></p>
                   ) : (
                     <p>{t.cashCancelNote}</p>

@@ -419,12 +419,17 @@ function ConfirmedContent() {
               style={{ borderTop: '1.5px dashed rgba(255,255,255,0.18)' }}
             >
               <p className="text-[11px] font-medium tracking-[1.4px] uppercase text-white/55">
-                {params.get('method') === 'pack' ? 'Πληρωμή' : params.get('method') === 'packbuy' ? 'Πακέτο (μαζί με αυτό)' : isCash ? t.cashTotal : t.total}
+                {params.get('method') === 'deposit' ? 'Προκαταβολή ✓' : params.get('method') === 'pack' ? 'Πληρωμή' : params.get('method') === 'packbuy' ? 'Πακέτο (μαζί με αυτό)' : isCash ? t.cashTotal : t.total}
               </p>
               <p className="text-[24px] font-bold tracking-tight text-white">
-                {params.get('method') === 'pack' ? '🎟 Από πακέτο' : totalFormatted}
+                {params.get('method') === 'deposit' ? `€${parseFloat(params.get('dep') || '0').toFixed(2)}` : params.get('method') === 'pack' ? '🎟 Από πακέτο' : totalFormatted}
               </p>
             </div>
+            {params.get('method') === 'deposit' && (
+              <p className="mt-1.5 text-[12px] text-white/70 text-right">
+                Υπόλοιπο στο πλυντήριο: {total ? `€${Math.max(0, parseFloat(total) - parseFloat(params.get('dep') || '0')).toFixed(2)}` : 'τελική τιμή − προκαταβολή'}
+              </p>
+            )}
           </div>
 
           {/* Actions */}

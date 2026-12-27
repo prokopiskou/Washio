@@ -143,6 +143,11 @@ export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult
       ? m.bookingRef
       : 'WS-' + Math.random().toString(16).slice(2, 10).toUpperCase()
 
+    // Προκαταβολή βιολογικού (lib/deposit): πληρώθηκε μόνο το deposit, το υπόλοιπο στο πλυντήριο.
+    const depositAmt = parseFloat(m.deposit || '0') || 0
+    const isDeposit = depositAmt > 0
+    const restDue = isDeposit ? Math.max(0, parseFloat(m.amount) - depositAmt) : 0
+
     // Διάρκεια υπηρεσίας (snapshot) — για σωστή δέσμευση διαδοχικών slots.
     const { data: svcRow } = await supabase
       .from('services').select('duration_minutes').eq('id', m.serviceId).maybeSingle()
@@ -182,10 +187,13 @@ export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult
       coupon_amount: parseFloat(m.appliedCredit || '0') || 0,
       platform_fee: platformFee,
       stripe_payment_intent_id: intent.id,
-      stripe_payment_status: 'paid',
+      stripe_payment_status: isDeposit ? 'deposit' : 'paid',
       paid_at: new Date().toISOString(),
       status: 'confirmed',
     })
+
+    // Ποσό προκαταβολής (στήλη: supabase/deposit.sql) — χωριστά, το atomic insert δεν το ξέρει.
+    if (inserted.ok && isDeposit) { try { await supabase.from('bookings').update({ deposit_amount: depositAmt }).eq('id', inserted.id) } catch { /* ignore */ } }
 
     if (!inserted.ok) {
       if (inserted.code === 'DUPLICATE') {
@@ -275,7 +283,12 @@ export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult
     // ΜΟΝΟ αν είναι για σήμερα ΚΑΙ το πλυντήριο είναι ανοιχτό τώρα.
     // (Μελλοντικές/εκτός ωραρίου → τις βλέπει στο πρόγραμμα, καμία push.)
     if (!isReviewerEmail(m.userEmail) && await shouldNotifyOwnerNow(supabase, m.locationId, m.slotDate)) {
-      await sendPush((locationData as { owner_id?: string })?.owner_id, {
+      if (isDeposit) await sendPush((locationData as { owner_id?: string })?.owner_id, {
+        title: '🔒 Νέα κράτηση — προκαταβολή πληρωμένη',
+        body: `Προκαταβολή €${depositAmt.toFixed(2)} ✓ · Εισπράττεις €${restDue.toFixed(2)}${m.range ? ' (εκτίμηση ' + m.range + '€)' : ''} • ${m.serviceName || 'Βιολογικός'} • ${new Date(m.slotDate).getDate()} ${MONTHS_SHORT[new Date(m.slotDate).getMonth()]} ${m.slotStartTime?.slice(0, 5) || ''}${vehicleLine ? ' • ' + vehicleLine : ''}`,
+        url: `/dashboard?booking=${inserted.id}`,
+      })
+      else await sendPush((locationData as { owner_id?: string })?.owner_id, {
         title: '💳 Νέα κράτηση — ΠΛΗΡΩΜΕΝΗ με κάρτα',
         body: `Μη ζητήσεις χρήματα, €${Math.max(0, parseFloat(m.amount) - (parseFloat(m.appliedCredit || '0') || 0)).toFixed(2)} εξοφλημένα online • ${m.serviceName || 'Πλύσιμο'} • ${new Date(m.slotDate).getDate()} ${MONTHS_SHORT[new Date(m.slotDate).getMonth()]} ${m.slotStartTime?.slice(0, 5) || ''}${vehicleLine ? ' • ' + vehicleLine : ''}`,
         url: `/dashboard?booking=${inserted.id}`,
@@ -296,6 +309,7 @@ export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult
       carPlate: vehicleLine,
       total: parseFloat(m.amount),
       isCash: false,
+      ...(isDeposit ? { deposit: depositAmt, rangeText: m.range || undefined } : {}),
       addons: (() => { try { return (JSON.parse(m.addons || '[]') as { n: string; p: number }[]).map(x => ({ name: x.n, price: Number(x.p) || 0 })) } catch { return [] } })(),
     })
 
@@ -338,7 +352,9 @@ export async function fulfillBooking(intent: PaidPayment): Promise<FulfillResult
           date: formattedDate,
           time: m.slotStartTime?.slice(0, 5) || '',
           plate: m.carPlate || '',
-          total: parseFloat(m.amount).toFixed(0),
+          total: isDeposit
+            ? `${m.range ? m.range : parseFloat(m.amount).toFixed(0)} · προκαταβολή €${depositAmt.toFixed(2)} πληρωμένη, υπόλοιπο στο πλυντήριο (δωρεάν ακύρωση έως 24 ώρες πριν)`
+            : parseFloat(m.amount).toFixed(0),
           extraInstructions: (locationData as { extra_instructions?: string })?.extra_instructions || '',
         }),
       })

@@ -46,6 +46,7 @@ type Booking = {
   user_id?: string
   created_at?: string
   stripe_payment_status?: string | null
+  deposit_amount?: number | null
   source?: string | null
   customer_name?: string | null
   customer_phone?: string | null
@@ -566,7 +567,7 @@ export default function DashboardPage() {
       // έως 5000 γραμμές — πριν: ΟΛΕΣ οι κρατήσεις χωρίς όριο (Supabase κόβει
       // σιωπηλά στις 1000 → λάθος στατιστικά, βαρύ φορτίο κάθε 30'').
       const sinceYmd = (() => { const d = new Date(); d.setMonth(d.getMonth() - 12); return ymdFromLocalDate(d) })()
-      const BK_COLS = `id, booking_ref, slot_date, slot_start_time, total_amount, status, service_id, user_id, created_at, stripe_payment_status, source, customer_name, customer_phone, duration_minutes, coupon_amount, addons, service_price, services(name, ${RANGE_SVC_COLS}), profiles(full_name)`
+      const BK_COLS = `id, booking_ref, slot_date, slot_start_time, total_amount, status, service_id, user_id, created_at, stripe_payment_status, deposit_amount, source, customer_name, customer_phone, duration_minutes, coupon_amount, addons, service_price, services(name, ${RANGE_SVC_COLS}), profiles(full_name)`
       const bkQuery = (cols: string) => supabase.from('bookings')
         .select(cols)
         .eq('location_id', locationId)
@@ -1650,6 +1651,14 @@ export default function DashboardPage() {
                 return { bg: '#FFEDD5', fg: '#C2410C', label: `💵 ${t('Εισπράττεις')} €${collect.toFixed(2)} ${t('στο κατάστημα')}` }
               }
               if (b.stripe_payment_status === 'paid') return { bg: '#E7F6EF', fg: '#0F7A5C', label: t('💳 Πληρωμένη με κάρτα') }
+              // Προκαταβολή βιολογικού (lib/deposit): εισπράττεις τιμή − προκαταβολή.
+              if (b.stripe_payment_status === 'deposit') {
+                const dep = Number(b.deposit_amount) || 0
+                const rl = rangeLabel(b.total_amount, b.services, b.service_price)
+                if (rl) return { bg: '#FFEDD5', fg: '#C2410C', label: `🔒 ${t('Προκαταβολή')} €${dep.toFixed(2)} ✓ · 💵 ${t('Εκτίμηση')} €${rl} ${t('μείον')} €${dep.toFixed(0)}` }
+                const collect = Math.max(0, Number(b.total_amount || 0) - (Number(b.coupon_amount) || 0) - dep)
+                return { bg: '#FFEDD5', fg: '#C2410C', label: `🔒 ${t('Προκαταβολή')} €${dep.toFixed(2)} ✓ · 💵 ${t('Εισπράττεις')} €${collect.toFixed(2)}` }
+              }
               // Πλύσιμο από προπληρωμένο πακέτο (lib/packs) — δεν εισπράττεις τίποτα στο κατάστημα.
               if (b.stripe_payment_status === 'pack') {
                 // Δώρο που δεν καλύπτει όλη την τιμή (π.χ. SUV): εισπράττεις μόνο τη διαφορά.
@@ -2022,7 +2031,7 @@ export default function DashboardPage() {
                     if (bk.status === 'no_show') return { bg: '#FDF4F4', border: '#F2B8B8', fg: '#B43C3C' }
                     if (effStatus(bk) === 'completed') return { bg: '#F3FBF6', border: '#9FDCBC', fg: '#0F7A5C' }
                     if (bk.source === 'manual') return { bg: '#F3F4F6', border: '#9CA3AF', fg: '#374151' }
-                    if (bk.stripe_payment_status === 'pay_at_venue') return { bg: '#FFEDD5', border: '#FB923C', fg: '#C2410C' }
+                    if (bk.stripe_payment_status === 'pay_at_venue' || bk.stripe_payment_status === 'deposit') return { bg: '#FFEDD5', border: '#FB923C', fg: '#C2410C' }
                     return { bg: '#EAF2FD', border: '#5C9CE6', fg: '#1A6FD4' }
                   }
 

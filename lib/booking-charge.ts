@@ -4,6 +4,7 @@
 // Επιστρέφει το «metadata» της πληρωμής: το ίδιο αντικείμενο που διαβάζει το fulfill (lib/fulfill-intent).
 // ============================================================
 import { flattenRange } from '@/lib/range-price'
+import { isDepositService, depositFor } from '@/lib/deposit'
 import { cardBonusFor } from '@/lib/card-bonus'
 import { giftFor } from '@/lib/service-gift'
 import { activePromotionFor, activeAddonPromotions, applyPromo } from '@/lib/promotions'
@@ -53,6 +54,8 @@ export async function prepareBookingCharge<T = undefined>(
     serviceId, locationId, slotId, slotDate,
     slotStartTime, carPlate: rawPlate, vehicleType: rawVehicleType, addonIds, carModel: rawModel, isTaxi: rawTaxi, fromApp: rawFromApp,
   } = body as Record<string, any>
+  // Προκαταβολή βιολογικού (lib/deposit): χρεώνεται ΜΟΝΟ το deposit, το υπόλοιπο στο πλυντήριο.
+  const depositMode = (body as { deposit?: unknown }).deposit === true
   // −3€ μόνο από την εφαρμογή (lib/app-coupon). Το Washio Club ισχύει παντού.
   const couponChannel = !APP_ONLY_COUPON || rawFromApp === true
   // Μάρκα/μοντέλο → κατηγορία τιμής (ΙΧ/SUV) αποφασίζεται ΕΔΩ (lib/car-models) — όχι από τον client.
@@ -81,7 +84,7 @@ export async function prepareBookingCharge<T = undefined>(
   ] = await Promise.all([
     // Υπηρεσία ΤΟΥ πλυντηρίου και ενεργή — όχι id από άλλο πλυντήριο.
     admin.from('services')
-      .select('id, name, price, price_moto, price_suv, is_range, price_min, price_max, price_min_suv, price_max_suv')
+      .select('id, name, price, price_moto, price_suv, is_range, price_min, price_max, price_min_suv, price_max_suv, duration_minutes')
       .eq('id', serviceId)
       .eq('location_id', locationId)
       .eq('is_active', true)
@@ -113,17 +116,30 @@ export async function prepareBookingCharge<T = undefined>(
   const promoRow = await activePromotionFor(admin, serviceId, slotDate, amount)
   const isRangeSvc = (service as { is_range?: boolean }).is_range === true
   const promo = isRangeSvc ? (promoRow?.discount_type === 'fixed' ? promoRow : null) : promoRow
-  if (isRangeSvc && !promo) return { ok: false, error: 'Η υπηρεσία πληρώνεται στο κατάστημα', status: 400 }
+  if (depositMode && !isDepositService(serviceRaw as { name?: string; duration_minutes?: number })) {
+    return { ok: false, error: 'Η προκαταβολή ισχύει μόνο στον βιολογικό καθαρισμό', status: 400 }
+  }
+  let rangeText = ''
+  if (isRangeSvc && !promo) {
+    if (!depositMode) return { ok: false, error: 'Η υπηρεσία πληρώνεται στο κατάστημα', status: 400 }
+    // Εύρος τιμής + προκαταβολή: total = μέσος όρος (όπως στα μετρητά), τελική τιμή στο κατάστημα.
+    const s2 = service as { price_min?: number | null; price_max?: number | null; price_min_suv?: number | null; price_max_suv?: number | null }
+    const rmin = Number(isSuv ? s2.price_min_suv : s2.price_min) || 0
+    const rmax = Number(isSuv ? s2.price_max_suv : s2.price_max) || 0
+    if (!(rmin > 0 && rmax >= rmin)) return { ok: false, error: 'Μη έγκυρο εύρος τιμής', status: 400 }
+    amount = (rmin + rmax) / 2
+    rangeText = `${rmin.toFixed(0)}–${rmax.toFixed(0)}`
+  }
   if (promo) amount = applyPromo(amount, promo)
-  // Έκπτωση πληρωμής με κάρτα (lib/card-bonus) — αυτή η συνάρτηση τρέχει ΜΟΝΟ για κάρτα (Stripe/Viva).
-  const cardBonus = cardBonusFor(serviceId)
+  // Έκπτωση πληρωμής με κάρτα (lib/card-bonus) — ΜΟΝΟ σε πλήρη πληρωμή με κάρτα (όχι στην προκαταβολή).
+  const cardBonus = depositMode ? 0 : cardBonusFor(serviceId)
   if (cardBonus > 0) amount = Math.max(0, amount - cardBonus)
 
   const servicePrice = amount
   // Πρόσθετα που πλήρωσε ο πελάτης (όνομα + τιμή) — αποθηκεύονται στην κράτηση.
   const addonLines: { n: string; p: number }[] = []
   const addonPromos = await activeAddonPromotions(admin, locationId, slotDate)
-  for (const a of locAddons || []) {
+  for (const a of (rangeText ? [] : (locAddons || []))) {
     const priceOverride = (a as { price_override: number | null }).price_override
     const ad = (a as { addons?: { price?: number; name?: string } }).addons
     const ap = addonPromos.get((a as { addon_id: string }).addon_id)
@@ -149,9 +165,9 @@ export async function prepareBookingCharge<T = undefined>(
   let appliedCredit = 0
   const deviceId = (req.cookies.get('ws_dev')?.value || '').slice(0, 64)
   let loyalty = 0
-  if (!isRangeSvc) try { loyalty = await loyaltyDiscountFor(admin, { userId: user.id, locationId, amount }) } catch { loyalty = 0 }
+  if (!isRangeSvc && !depositMode) try { loyalty = await loyaltyDiscountFor(admin, { userId: user.id, locationId, amount }) } catch { loyalty = 0 }
   if (loyalty > 0) appliedCredit = loyalty
-  else if (!isRangeSvc) try {
+  else if (!isRangeSvc && !depositMode) try {
     if (couponChannel && couponAllowedAt(locationId) && isCreditEligible(amount) && !(await couponBlockReason(admin, { userId: user.id, deviceId, plate: carPlate, requirePhone: true }))) {
       const { data: prof } = await admin.from('profiles').select('referral_credit').eq('id', user.id).maybeSingle()
       appliedCredit = computeRedeemable(Number(prof?.referral_credit) || 0, amount)
@@ -159,8 +175,9 @@ export async function prepareBookingCharge<T = undefined>(
   } catch { /* χωρίς credit αν αποτύχει */ }
 
   // Χρέωση κάρτας = (τιμή − πίστωση) + τέλος υπηρεσίας (αν είναι ενεργό από το admin).
-  const serviceFeeEur = (await getCheckoutConfig(admin)).fee
-  const chargeAmount = (amount - appliedCredit) + serviceFeeEur
+  const serviceFeeEur = depositMode ? 0 : (await getCheckoutConfig(admin)).fee
+  const deposit = depositMode ? depositFor(amount) : 0
+  const chargeAmount = depositMode ? deposit : (amount - appliedCredit) + serviceFeeEur
 
   const meta: ChargeMeta = {
     bookingRef,
@@ -183,6 +200,8 @@ export async function prepareBookingCharge<T = undefined>(
     fbp, fbc, clientIp, clientUa,
     mc: adConsentFrom(req) ? '1' : '0',
     deviceId,
+    ...(depositMode ? { deposit: deposit.toString() } : {}),
+    ...(rangeText ? { range: rangeText } : {}),
   }
 
   return {
