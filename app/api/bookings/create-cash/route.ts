@@ -1,3 +1,4 @@
+import { hadNoShow, NO_SHOW_CARD_MSG } from '@/lib/no-show-guard'
 import { giftFor } from '@/lib/service-gift'
 import { flattenRange } from '@/lib/range-price'
 import { isReviewerEmail } from '@/lib/internal'
@@ -163,6 +164,9 @@ export async function POST(req: NextRequest) {
     const promoRow = await activePromotionFor(admin, serviceId, slotDate, baseForPromo)
     const promo = svc.is_range === true ? (promoRow?.discount_type === 'fixed' ? promoRow : null) : promoRow
     const isRange = svc.is_range === true && !promo
+    // Δεν ήρθε σε προηγούμενο ραντεβού → μόνο κάρτα (lib/no-show-guard). Εξαίρεση: υπηρεσίες εύρους
+    // (τιμή στο πλυντήριο, δεν πληρώνονται online) — εκεί θα μπει προκαταβολή.
+    if (!isRange && await hadNoShow(admin, user)) return NextResponse.json({ error: NO_SHOW_CARD_MSG, cardOnly: true }, { status: 409 })
     // Κουπόνι / loyalty: ποτέ σε βιολογικό (ούτε με προσφορά) — ίδιος κανόνας με την εφαρμογή.
     const noCredit = svc.is_range === true
     let amount: number

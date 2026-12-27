@@ -526,6 +526,15 @@ function BookingPageContent() {
   const [packBusy, setPackBusy] = useState(false)
   const payTouchedRef = useRef(false)
   const setPayMethod = (m: 'venue' | 'card') => { payTouchedRef.current = true; setPayMethodRaw(m) }
+  // Δεν ήρθε σε προηγούμενο ραντεβού → μόνο κάρτα (api/bookings/pay-rules · ελέγχεται και στον server).
+  const [cardOnly, setCardOnly] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch('/api/bookings/pay-rules', { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (alive && j?.cardOnly) { setCardOnly(true); payTouchedRef.current = true; setPayMethodRaw('card') }
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [])
   useEffect(() => {
     let alive = true
     fetch('/api/checkout-config', { cache: 'no-store' }).then(r => r.json()).then(j => {
@@ -1436,6 +1445,14 @@ function BookingPageContent() {
         void sendPhoneCode()
         return
       }
+      if (res.status === 409 && data.cardOnly) {
+        // Δεν ήρθε σε προηγούμενο ραντεβού → μόνο κάρτα: αλλάζουμε σε κάρτα και του το λέμε.
+        errorHaptic()
+        setCardOnly(true); setPayMethod('card')
+        alert(locale === 'en' ? 'You missed a previous appointment, so this booking needs card payment.' : String(data.error))
+        setCashLoading(false)
+        return
+      }
       if (!res.ok || !data.bookingRef) {
         errorHaptic()
         alert(data.error || t.couldNotBook)
@@ -2016,11 +2033,13 @@ function BookingPageContent() {
                   ['card', '💳', t.payByCard, t.payByCardSub],
                 ] as const).map(([key, icon, label, sub]) => {
                   const active = payMethod === key
+                  const locked = cardOnly && key === 'venue'
                   return (
                     <button
                       key={key}
                       type="button"
-                      onClick={() => { pickPayMethod(key); selectionHaptic() }}
+                      disabled={locked} aria-disabled={locked}
+                      onClick={() => { if (locked) return; pickPayMethod(key); selectionHaptic() }}
                       className={`relative text-left rounded-[16px] border px-3.5 py-3 transition-all ${
                         active ? 'border-[#078EAD] bg-washio-cyan-light/60' : 'border-washio-border bg-white'
                       }`}
@@ -2036,7 +2055,7 @@ function BookingPageContent() {
                       )}
                       <span className="text-[18px] leading-none">{icon}</span>
                       <p className="text-[14px] font-bold text-washio-navy mt-1.5">{label}</p>
-                      <p className="text-[11px] text-gray-500 mt-0.5">{sub}</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">{locked ? (locale === 'en' ? 'Not available' : 'Μη διαθέσιμο') : sub}</p>
                       {key === 'card' && cardBonus > 0 && (
                         <p className="mt-1.5 text-[12px] font-bold text-green-700"><span className="inline-block px-1.5 py-0.5 rounded-md bg-green-100 mr-1">−{eur2(cardBonus)}</span>{eur2(total - previewCredit + cardFee)}</p>
                       )}
@@ -2054,6 +2073,11 @@ function BookingPageContent() {
                   )
                 })}
               </div>
+              {cardOnly && (
+                <p className="mt-2 text-[12px] text-gray-600 leading-snug">
+                  {locale === 'en' ? 'You missed a previous appointment, so bookings are by card only.' : 'Σε προηγούμενο ραντεβού δεν ήρθες, οπότε οι κρατήσεις γίνονται μόνο με κάρτα.'}
+                </p>
+              )}
             </div>
           )}
           </div>
