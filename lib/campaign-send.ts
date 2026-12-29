@@ -210,13 +210,20 @@ export async function sendCampaignTo(db: SupabaseClient, c: Campaign, people: Pe
     }
   } else if (channel === 'email') {
     const url = withUtm(base, 'email', c.id)
-    const todo: Person[] = []
-    for (const p of people) {
-      if (opts.record) {
-        const { error } = await db.from('campaign_sends').insert({ campaign_id: c.id, user_id: p.user_id, channel })
-        if (error) { skipped++; continue }
+    // Καταγραφή σε κομμάτια των 500 (ένα insert ανά άτομο έσκαγε στα ~1.400 → timeout πριν σταλεί email, 28/12).
+    // ignoreDuplicates: όσοι υπάρχουν ήδη (unique campaign_id+user_id+channel) δεν επιστρέφονται → δεν ξαναστέλνεται.
+    let todo: Person[] = people
+    if (opts.record) {
+      todo = []
+      for (let i = 0; i < people.length; i += 500) {
+        const part = people.slice(i, i + 500)
+        const { data, error } = await db.from('campaign_sends')
+          .upsert(part.map(p => ({ campaign_id: c.id, user_id: p.user_id, channel })), { onConflict: 'campaign_id,user_id,channel', ignoreDuplicates: true })
+          .select('user_id')
+        if (error) { skipped += part.length; continue }
+        const ok = new Set(((data || []) as { user_id: string }[]).map(r => r.user_id))
+        for (const p of part) { if (ok.has(p.user_id)) todo.push(p); else skipped++ }
       }
-      todo.push(p)
     }
     for (let i = 0; i < todo.length; i += 100) {
       const chunk = todo.slice(i, i + 100)
