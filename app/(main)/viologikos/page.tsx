@@ -26,6 +26,9 @@ export default function ViologikosPage() {
   const [locs, setLocs] = useState<Loc[] | null>(null)
   const [promos, setPromos] = useState<Promo[]>([])
   const [me, setMe] = useState<{ lat: number; lng: number } | null>(null)
+  // ?b=wash plus → μόνο τα καταστήματα αυτού του brand (διαφήμιση αλυσίδας: ο πελάτης διαλέγει κατάστημα, με δρόμο)
+  const [brand, setBrand] = useState('')
+  useEffect(() => { const b = (new URLSearchParams(window.location.search).get('b') || '').trim().toLowerCase(); if (b) Promise.resolve().then(() => setBrand(b)) }, [])
 
   useEffect(() => {
     const today = athensToday()
@@ -41,7 +44,8 @@ export default function ViologikosPage() {
   const rows = useMemo(() => {
     const today = athensToday()
     const origin = me || ATHENS
-    return (locs || []).flatMap(l => {
+    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ')
+    return (locs || []).filter(l => !brand || norm(l.name).includes(norm(brand))).flatMap(l => {
       const s = (l.services || []).find(x => x.is_active !== false && isBio(x.name))
       if (!s) return []
       const min = s.is_range ? Number(s.price_min) || 0 : Number(s.price) || 0
@@ -51,18 +55,23 @@ export default function ViologikosPage() {
       const rs = l.reviews || []
       return [{ l, s, min, max, promo: p ? Number(p.discount_value) : null, until: p?.ends_on || null, dist: km(origin, l), rating: rs.length ? rs.reduce((a, r) => a + r.rating, 0) / rs.length : null, n: rs.length }]
     }).sort((a, b) => (a.promo != null ? 0 : 1) - (b.promo != null ? 0 : 1) || a.dist - b.dist)
-  }, [locs, promos, me])
+  }, [locs, promos, me, brand])
 
   const nearest = rows.filter(r => r.dist <= 25)
-  const list = nearest.length ? nearest : rows
+  const list = brand ? rows : (nearest.length ? nearest : rows)
+  const brandName = brand && rows[0] ? rows[0].l.name.replace(/\s+(OE|ILIOUPOLI|Argyroupolis|ΟΕ)$/i, '') : ''
+  const brandPromo = brand ? rows.find(r => r.promo != null) : null
+  // Ίδια πόλη σε >1 κατάστημα → δείχνουμε τον δρόμο για να ξεχωρίζουν
+  const cityCount = new Map<string, number>(); for (const r of list) cityCount.set(r.l.city || '', (cityCount.get(r.l.city || '') || 0) + 1)
+  const street = (a: string | null) => (a || '').split(',')[0].trim()
   const cheapest = list.length ? Math.min(...list.map(r => r.promo ?? r.min)) : null
 
   return (
     <div className="min-h-[100dvh] bg-washio-bg pb-28">
       <div className="px-5 pt-[calc(env(safe-area-inset-top)+20px)] pb-5" style={{ background: 'linear-gradient(180deg,#10182A 0%,#1B2A44 100%)' }}>
         <p className="text-[11px] font-bold tracking-[1.6px] uppercase text-washio-cyan">Washio</p>
-        <h1 className="mt-1.5 text-[26px] leading-tight font-bold text-white tracking-tight">Βιολογικός καθαρισμός αυτοκινήτου κοντά σου</h1>
-        <p className="mt-2 text-[14px] text-white/75">Καθίσματα, ταπετσαρίες, μοκέτες. Διαλέγεις πλυντήριο και ώρα — πληρώνεις στο κατάστημα.</p>
+        <h1 className="mt-1.5 text-[26px] leading-tight font-bold text-white tracking-tight">{brand ? `Βιολογικός καθαρισμός · ${brandName || 'επίλεξε κατάστημα'}` : 'Βιολογικός καθαρισμός αυτοκινήτου κοντά σου'}</h1>
+        <p className="mt-2 text-[14px] text-white/75">{brand ? `Διάλεξε κατάστημα${brandPromo?.until ? ` — η τιμή ισχύει για κρατήσεις έως ${Number(brandPromo.until.slice(8, 10))}/${Number(brandPromo.until.slice(5, 7))}` : ''}. Πληρώνεις στο κατάστημα.` : 'Καθίσματα, ταπετσαρίες, μοκέτες. Διαλέγεις πλυντήριο και ώρα — πληρώνεις στο κατάστημα.'}</p>
         {cheapest != null && <p className="mt-3 inline-block rounded-full bg-white/10 px-3 py-1 text-[13px] font-semibold text-white">από €{Math.round(cheapest)}</p>}
       </div>
 
@@ -70,7 +79,7 @@ export default function ViologikosPage() {
         {locs == null && <p className="text-center text-[13px] text-gray-500 py-8">Φόρτωση…</p>}
         {locs != null && list.length === 0 && <p className="text-center text-[13px] text-gray-500 py-8">Δεν βρέθηκαν πλυντήρια με βιολογικό κοντά σου.</p>}
         {list.map(({ l, s, min, max, promo, until, dist, rating, n }) => (
-          <Link key={l.id} href={`/locations/${l.slug}?service=${s.id}&utm_source=bio_landing`}
+          <Link key={l.id} href={`/locations/${l.slug}?service=${s.id}&utm_source=${brand ? 'brand_landing' : 'bio_landing'}`}
             className={`flex items-center gap-3 rounded-[18px] bg-white p-2.5 active:scale-[0.99] transition-transform ${promo != null ? 'border-2 border-[#C9A227]' : 'border border-washio-border'}`}
             style={{ boxShadow: '0 4px 14px rgba(16,24,42,0.06)' }}>
             <div className="w-[72px] h-[72px] rounded-[14px] overflow-hidden shrink-0 bg-washio-navy flex items-center justify-center">
@@ -82,7 +91,7 @@ export default function ViologikosPage() {
             <div className="flex-1 min-w-0">
               <p className="text-[15px] font-semibold text-washio-navy truncate">{l.name}</p>
               <p className="mt-0.5 flex items-center gap-1 text-[12px] text-gray-500 truncate">
-                <MapPin size={12} className="shrink-0" />{dist < 1 ? `${Math.round(dist * 1000)} μ.` : `${dist.toFixed(1)} km`}{l.city ? ` · ${l.city}` : ''}
+                <MapPin size={12} className="shrink-0" />{brand ? '' : (dist < 1 ? `${Math.round(dist * 1000)} μ. · ` : `${dist.toFixed(1)} km · `)}{l.city || ''}{(brand || (cityCount.get(l.city || '') || 0) > 1) && street(l.address) ? ` · ${street(l.address)}` : ''}
                 {rating != null && <><span className="mx-0.5">·</span><Star size={11} className="text-washio-cyan-dark fill-washio-cyan-dark" />{rating.toFixed(1)} ({n})</>}
               </p>
               <div className="mt-1">
