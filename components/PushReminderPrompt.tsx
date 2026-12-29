@@ -7,6 +7,7 @@ import { isPushSupported, enablePush } from '@/lib/push-client'
 import { registerNativePush, nativePushPermission } from '@/lib/native-push'
 import { isNativeApp } from '@/lib/native-auth'
 import { useT } from '@/lib/i18n'
+import { funnel } from '@/lib/funnel'
 
 const APP_STORE_URL = 'https://apps.apple.com/app/id6785925766'
 
@@ -143,5 +144,73 @@ export function PushReminderPrompt() {
         </>
       )}
     </div>
+  )
+}
+
+const TB = {
+  el: { cta: '🔔 Υπενθύμισέ μου πριν το ραντεβού', ios: '🔔 Υπενθύμιση στο κινητό — κατέβασε την εφαρμογή', enabling: 'Ενεργοποίηση...', done: '✓ Θα σε ειδοποιήσουμε πριν το ραντεβού', denied: 'Οι ειδοποιήσεις είναι κλειστές — θα σου στείλουμε SMS/email' },
+  en: { cta: '🔔 Remind me before my appointment', ios: '🔔 Phone reminder — get the app', enabling: 'Enabling...', done: "✓ We'll notify you before your appointment", denied: "Notifications are off — we'll text/email you" },
+}
+
+/** Κουμπί «Υπενθύμισέ μου» δίπλα στο QR (επιβεβαίωση + σελίδα κράτησης).
+ *  Εφαρμογή / Android browser → ενεργοποιεί push με ένα πάτημα. iPhone Safari (χωρίς push) → εφαρμογή.
+ *  Κρύβεται αν οι ειδοποιήσεις είναι ήδη ενεργές ή κλειστές από το σύστημα. Μετράει: push_btn_view/yes/ok/denied/app. */
+export function PushReminderButton({ dark = false, where = 'confirmed', className = '' }: { dark?: boolean; where?: string; className?: string }) {
+  const t = useT(TB)
+  const [mode, setMode] = useState<Mode | null>(null)
+  const [state, setState] = useState<'ask' | 'loading' | 'done' | 'denied'>('ask')
+  const [userId, setUserId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      let m: Mode | null = null
+      if (isNativeApp()) {
+        if ((await nativePushPermission()) === 'prompt') m = 'native'
+      } else if (isPushSupported()) {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'default') m = 'web'
+      } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        m = 'ios-web'
+      }
+      if (!m) return
+      const { data } = await createClient().auth.getUser()
+      if (cancelled || !data.user?.id) return
+      setUserId(data.user.id)
+      setMode(m)
+      funnel('push_btn_view', { meta: { where, mode: m }, once: true })
+    })()
+    return () => { cancelled = true }
+  }, [where])
+
+  if (!mode) return null
+  const base = dark ? 'border-white/20 text-white' : 'border-gray-200 text-gray-900'
+
+  if (state === 'done' || state === 'denied') {
+    return <p className={`text-[13px] font-semibold text-center py-2 ${dark ? 'text-white/80' : 'text-gray-700'} ${className}`}>{state === 'done' ? t.done : t.denied}</p>
+  }
+  if (mode === 'ios-web') {
+    return (
+      <a href={APP_STORE_URL} onClick={() => funnel('push_btn_app', { meta: { where } })}
+        className={`w-full h-12 rounded-xl border flex items-center justify-center px-3 text-[13px] font-semibold text-center ${base} ${className}`}>
+        {t.ios}
+      </a>
+    )
+  }
+  const enable = async () => {
+    if (!userId) return
+    funnel('push_btn_yes', { meta: { where, mode } })
+    setState('loading')
+    let ok = false
+    if (mode === 'native') ok = (await registerNativePush(userId, { ask: true })).ok
+    else ok = await enablePush(userId)
+    try { localStorage.setItem(KEY, 'done') } catch { /* ignore */ }
+    funnel(ok ? 'push_btn_ok' : 'push_btn_denied', { meta: { where, mode } })
+    setState(ok ? 'done' : 'denied')
+  }
+  return (
+    <button type="button" onClick={enable} disabled={state === 'loading'}
+      className={`w-full h-12 rounded-xl border flex items-center justify-center text-[14px] font-semibold disabled:opacity-50 ${base} ${className}`}>
+      {state === 'loading' ? t.enabling : t.cta}
+    </button>
   )
 }

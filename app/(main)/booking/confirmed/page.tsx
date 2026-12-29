@@ -13,7 +13,7 @@ import { successHaptic } from '@/lib/haptics'
 import { track } from '@vercel/analytics'
 import { track as trackEvent } from '@/lib/analytics'
 import { funnel } from '@/lib/funnel'
-import { PushReminderPrompt } from '@/components/PushReminderPrompt'
+import { PushReminderButton } from '@/components/PushReminderPrompt'
 import { WashioLoader } from '@/components/WashioLoader'
 import { useT, useLocale } from '@/lib/i18n'
 import { useCatalogName } from '@/lib/catalog-i18n'
@@ -403,7 +403,10 @@ function ConfirmedContent() {
             )}
 
             {/* Apple / Google Wallet — μόνο το κουμπί της συσκευής */}
-            {qrCode && <AddToWallet code={qrCode} locale={locale} className="mt-5" />}
+            {/* Υπενθύμιση με push — ψηλά, δίπλα στο QR (πριν ήταν στο τέλος της σελίδας: ~2% από browser) */}
+            <PushReminderButton dark where="confirmed" className="mt-5" />
+
+            {qrCode && <AddToWallet code={qrCode} locale={locale} className="mt-3" />}
 
             {/* Πρόσθεσε στο ημερολόγιο — ο πελάτης διαλέγει Google / Apple / Outlook */}
             {/^\d{4}-\d{2}-\d{2}$/.test(params.get('d') || '') && /^\d{1,2}:\d{2}/.test(time) && (
@@ -487,8 +490,6 @@ function ConfirmedContent() {
             </button>
           </div>
 
-          {/* Opt-in για reminders επόμενου πλυσίματος */}
-          <PushReminderPrompt />
           </>)}
         </div>
       </div>

@@ -13,6 +13,7 @@ import { WashioLoader } from '@/components/WashioLoader'
 import { CheckinQR, cachedQr, storeQr } from '@/components/CheckinQR'
 import { AddToCalendar } from '@/components/AddToCalendar'
 import { AddToWallet } from '@/components/AddToWallet'
+import { PushReminderButton } from '@/components/PushReminderPrompt'
 import { openDirections, directionsWebUrl } from '@/lib/open-directions'
 import { INACTIVE_STATUS_FILTER } from '@/lib/slots'
 import { ymdFromLocalDate, weekdayMon1FromYmd, athensToday, athensMinutesOfDay } from '@/lib/time'
@@ -589,7 +590,8 @@ export default function BookingDetailPage() {
               <p className="text-[15px] font-semibold tracking-tight text-gray-900">{t.qrTitle}</p>
               <p className="text-[12px] text-gray-500 mt-1">{t.qrSub}</p>
               <CheckinQR code={qrCode} size={200} className="mx-auto mt-3.5" />
-              <AddToWallet code={qrCode} locale={locale} className="mt-4" />
+              <PushReminderButton where="booking" className="mt-4" />
+              <AddToWallet code={qrCode} locale={locale} className="mt-3" />
               <div className="mt-4">
                 <AddToCalendar locale={locale} event={{
                   title: `Πλύσιμο · ${booking.locations?.name || 'Washio'}`,
