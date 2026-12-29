@@ -17,5 +17,6 @@ export default function robots(): MetadataRoute.Robots {
       { userAgent: AI_TRAINING, disallow: '/' },
       { userAgent: '*', allow: '/', disallow: PRIVATE },
     ],
+    sitemap: 'https://www.washio.gr/sitemap.xml',
   }
 }

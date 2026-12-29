@@ -26,8 +26,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Washio",
-  description: "Κράτηση πλυσίματος αυτοκινήτου",
+  metadataBase: new URL("https://www.washio.gr"),
+  title: "Washio | Κράτηση πλυσίματος αυτοκινήτου κοντά σου",
+  description: "Βρες πλυντήριο αυτοκινήτων κοντά σου, δες τιμές, αξιολογήσεις και ελεύθερες ώρες και κλείσε εύκολα και γρήγορα.",
   // iOS Safari Smart App Banner (μπάρα «Άνοιγμα / Λήψη» πάνω από τη σελίδα)
   itunes: { appId: "6785925766" },
 };

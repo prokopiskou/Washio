@@ -23,7 +23,7 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind 4 · Supabase (aut
 ## Route map (ΑΛΗΘΙΝΟΣ — από τον κώδικα)
 - `/welcome` (`app/welcome/page.tsx`) → **η ΑΡΧΙΚΗ σελίδα**. Marketing hero «Γρήγορο πλύσιμο. Έξυπνη εμπειρία.», με μεγάλο logo στο hero. **Όταν ο Προκόπης λέει «αρχική», εννοεί ΑΥΤΗ τη σελίδα.**
 - `/landing` (`app/landing/page.tsx`) → δημόσια landing (έχει logo σε header + footer).
-- `/` (`app/page.tsx`) → home για logged-in (booking entry, «Που θες να κλείσεις ραντεβού;»).
+- `/` (`app/HomePage.tsx`· το `app/page.tsx` έχει μόνο τα στοιχεία για Google/AI) → home για logged-in (booking entry, «Που θες να κλείσεις ραντεβού;»).
 - `/map` (`app/(main)/map/page.tsx`) → Google Maps με SVG pins, αναζήτηση περιοχής.
 - `/locations/[slug]` → location detail: vehicle type, υπηρεσία, ημερομηνία, slot.
 - `/booking` → checkout (Stripe PaymentElement, login required). `/booking/confirmed` → ticket/success.
