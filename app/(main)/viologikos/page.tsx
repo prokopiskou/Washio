@@ -59,7 +59,14 @@ export default function ViologikosPage() {
 
   const nearest = rows.filter(r => r.dist <= 25)
   const list = brand ? rows : (nearest.length ? nearest : rows)
-  const brandName = brand && rows[0] ? rows[0].l.name.replace(/\s+(OE|ILIOUPOLI|Argyroupolis|ΟΕ)$/i, '') : ''
+  // Κοινό πρόθεμα των ονομάτων (π.χ. «Wash Plus Αργυρούπολη · Γερουλάνου» + «Wash Plus Ηλιούπολη» → «Wash Plus»)
+  const brandName = (() => {
+    if (!brand || !rows.length) return ''
+    const ws = rows.map(r => r.l.name.split(/\s+/))
+    const out: string[] = []
+    for (let i = 0; i < ws[0].length; i++) { const w = ws[0][i]; if (ws.every(x => (x[i] || '').toLowerCase() === w.toLowerCase())) out.push(w); else break }
+    return out.join(' ').replace(/[·\-–]\s*$/, '').trim()
+  })()
   const brandPromo = brand ? rows.find(r => r.promo != null) : null
   // Ίδια πόλη σε >1 κατάστημα → δείχνουμε τον δρόμο για να ξεχωρίζουν
   const cityCount = new Map<string, number>(); for (const r of list) cityCount.set(r.l.city || '', (cityCount.get(r.l.city || '') || 0) + 1)
