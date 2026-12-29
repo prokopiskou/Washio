@@ -8,6 +8,7 @@ import { Check, MapPin } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { CheckinQR, cachedQr, storeQr } from '@/components/CheckinQR'
 import { AddToCalendar } from '@/components/AddToCalendar'
+import { AddToWallet } from '@/components/AddToWallet'
 import { successHaptic } from '@/lib/haptics'
 import { track } from '@vercel/analytics'
 import { track as trackEvent } from '@/lib/analytics'
@@ -400,6 +401,9 @@ function ConfirmedContent() {
                 <div className="bg-white/10 rounded-2xl animate-pulse" style={{ width: 200, height: 200 }} />
               </div>
             )}
+
+            {/* Apple / Google Wallet — μόνο το κουμπί της συσκευής */}
+            {qrCode && <AddToWallet code={qrCode} locale={locale} className="mt-5" />}
 
             {/* Πρόσθεσε στο ημερολόγιο — ο πελάτης διαλέγει Google / Apple / Outlook */}
             {/^\d{4}-\d{2}-\d{2}$/.test(params.get('d') || '') && /^\d{1,2}:\d{2}/.test(time) && (
