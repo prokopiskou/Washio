@@ -102,8 +102,8 @@ export default function ViologikosPage() {
               <div className="mt-1">
                 {promo != null ? (
                   <p className="text-[13px]">
-                    <span className="line-through text-gray-400 mr-1.5">{max > min ? `${Math.round(min)}–${Math.round(max)} €` : `${Math.round(min)} €`}</span>
-                    <span className="font-bold text-[#8A6A0C]">€{Math.round(promo)} μόνο</span>
+                    {promo < min && <span className="line-through text-gray-400 mr-1.5">{max > min ? `${Math.round(min)}–${Math.round(max)} €` : `${Math.round(min)} €`}</span>}
+                    <span className="font-bold text-[#8A6A0C]">€{Math.round(promo)}{promo < min ? ' μόνο' : ' σταθερή τιμή'}</span>
                     {until && <span className="ml-1.5 text-[11px] text-[#8A6A0C]">έως {Number(until.slice(8, 10))}/{Number(until.slice(5, 7))}</span>}
                   </p>
                 ) : (
