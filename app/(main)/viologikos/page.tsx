@@ -71,7 +71,6 @@ export default function ViologikosPage() {
   // Ίδια πόλη σε >1 κατάστημα → δείχνουμε τον δρόμο για να ξεχωρίζουν
   const cityCount = new Map<string, number>(); for (const r of list) cityCount.set(r.l.city || '', (cityCount.get(r.l.city || '') || 0) + 1)
   const street = (a: string | null) => (a || '').split(',')[0].trim()
-  const cheapest = list.length ? Math.min(...list.map(r => r.promo ?? r.min)) : null
 
   return (
     <div className="min-h-[100dvh] bg-washio-bg pb-28">
@@ -79,7 +78,6 @@ export default function ViologikosPage() {
         <p className="text-[11px] font-bold tracking-[1.6px] uppercase text-washio-cyan">Washio</p>
         <h1 className="mt-1.5 text-[26px] leading-tight font-bold text-white tracking-tight">{brand ? `Βιολογικός καθαρισμός · ${brandName || 'επίλεξε κατάστημα'}` : 'Βιολογικός καθαρισμός αυτοκινήτου κοντά σου'}</h1>
         <p className="mt-2 text-[14px] text-white/75">{brand ? `Διάλεξε κατάστημα${brandPromo?.until ? ` — η τιμή ισχύει για κρατήσεις έως ${Number(brandPromo.until.slice(8, 10))}/${Number(brandPromo.until.slice(5, 7))}` : ''}. Πληρώνεις στο κατάστημα.` : 'Καθίσματα, ταπετσαρίες, μοκέτες. Διαλέγεις πλυντήριο και ώρα — πληρώνεις στο κατάστημα.'}</p>
-        {cheapest != null && <p className="mt-3 inline-block rounded-full bg-white/10 px-3 py-1 text-[13px] font-semibold text-white">από €{Math.round(cheapest)}</p>}
       </div>
 
       <div className="px-4 pt-4 space-y-2.5">
@@ -109,7 +107,7 @@ export default function ViologikosPage() {
                     {until && <span className="ml-1.5 text-[11px] text-[#8A6A0C]">έως {Number(until.slice(8, 10))}/{Number(until.slice(5, 7))}</span>}
                   </p>
                 ) : (
-                  <p className="text-[13px] font-semibold text-washio-navy">από €{Math.round(min)}</p>
+                  <p className="text-[13px] font-semibold text-washio-navy">{max > min ? `€${Math.round(min)}–${Math.round(max)}` : `€${Math.round(min)}`}</p>
                 )}
               </div>
             </div>

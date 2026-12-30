@@ -187,15 +187,16 @@ button:active, a:active, [role="button"]:active {
   .washio-dot { animation-duration: 2.2s; }
 }
 
-/* «Τι όχημα έχεις;» — ελαφρύ bounce όταν εμφανίζεται (να πέσει το μάτι εκεί), 2 φορές. */
+/* «Τι όχημα έχεις;» — bounce ΣΥΝΕΧΩΣ μέχρι να διαλέξει όχημα (το κουμπί φεύγει μόλις διαλέξει → σταματά μόνο του).
+   Κύκλος 1.8″: αναπήδηση στο πρώτο μισό, παύση στο δεύτερο — να τραβάει το μάτι χωρίς να κουράζει. */
 @keyframes washio-attn {
-  0%, 100% { transform: translateY(0) scale(1); }
-  30% { transform: translateY(-7px) scale(1.02); }
-  50% { transform: translateY(0) scale(1); }
-  70% { transform: translateY(-3px) scale(1.01); }
-  85% { transform: translateY(0) scale(1); }
+  0%, 50%, 100% { transform: translateY(0) scale(1); }
+  15% { transform: translateY(-7px) scale(1.02); }
+  25% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-3px) scale(1.01); }
+  42% { transform: translateY(0) scale(1); }
 }
-.washio-attn { animation: washio-attn 0.9s cubic-bezier(.28,.84,.42,1) 0.35s 2 both; }
+.washio-attn { animation: washio-attn 1.8s cubic-bezier(.28,.84,.42,1) 0.35s infinite both; }
 @media (prefers-reduced-motion: reduce) { .washio-attn { animation: none; } }
 
 /* Χάρτης: αχνό βελάκι «υπάρχουν κι άλλες υπηρεσίες» — μικρή κίνηση δεξιά (3 φορές). */
