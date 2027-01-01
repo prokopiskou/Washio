@@ -19,6 +19,7 @@ const admin = createClient(
 )
 
 const TWO_HOURS = 2 * 60 * 60 * 1000
+const ONE_HOUR = 60 * 60 * 1000
 
 export async function POST(req: NextRequest) {
   try {
@@ -57,14 +58,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Κανόνας πελάτη: ≥2 ώρες πριν ΚΑΙ στο παλιό ΚΑΙ στο νέο ραντεβού.
+    // Κανόνας πελάτη. Κάρτα: ≥2 ώρες πριν στο παλιό ΚΑΙ στο νέο ραντεβού.
+    // Πληρωμή στο πλυντήριο (1/1/2027): αλλαγή μέχρι την ώρα του ραντεβού (όπως η ακύρωση) — καλύτερα
+    // να μεταφερθεί παρά να ακυρωθεί την τελευταία ώρα· νέα ώρα ≥ 1 ώρα μπροστά.
     if (!isAdmin) {
       const now = Date.now()
-      if (athensEpoch(String(booking.slot_date), String(booking.slot_start_time)) - now < TWO_HOURS) {
-        return NextResponse.json({ error: 'Δεν γίνεται αλλαγή λιγότερο από 2 ώρες πριν το ραντεβού.' }, { status: 409 })
+      const venue = ['pay_at_venue', 'deposit', 'pack'].includes(String(booking.stripe_payment_status || 'pay_at_venue'))
+      const oldLimit = venue ? 0 : TWO_HOURS
+      const newLimit = venue ? ONE_HOUR : TWO_HOURS
+      if (athensEpoch(String(booking.slot_date), String(booking.slot_start_time)) - now <= oldLimit) {
+        return NextResponse.json({ error: venue ? 'Η ώρα του ραντεβού έχει περάσει.' : 'Δεν γίνεται αλλαγή λιγότερο από 2 ώρες πριν το ραντεβού.' }, { status: 409 })
       }
-      if (athensEpoch(String(slotDate), hhmm) - now < TWO_HOURS) {
-        return NextResponse.json({ error: 'Διάλεξε ώρα τουλάχιστον 2 ώρες μπροστά.' }, { status: 409 })
+      if (athensEpoch(String(slotDate), hhmm) - now < newLimit) {
+        return NextResponse.json({ error: venue ? 'Διάλεξε ώρα τουλάχιστον 1 ώρα μπροστά.' : 'Διάλεξε ώρα τουλάχιστον 2 ώρες μπροστά.' }, { status: 409 })
       }
     }
 

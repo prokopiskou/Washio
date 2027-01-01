@@ -34,6 +34,9 @@ const T = {
     reason3: 'Δεν είμαι σίγουρος για την ώρα',
     reason4: 'Λάθος κράτηση',
     reason5: 'Άλλος λόγος',
+    reasonWasher: 'Το πλυντήριο ήταν κλειστό / δεν με εξυπηρέτησε',
+    lateSaveTitle: 'Αργείς; Μη χάσεις την κράτηση',
+    lateSaveSub: 'Μετάφερέ την σε άλλη ώρα σήμερα ή άλλη μέρα — χωρίς χρέωση, με ένα πάτημα.',
     reasonReviews: 'Δεν με έπεισαν οι κριτικές',
     saveTitle: 'Άλλαξε ώρα αντί να ακυρώσεις',
     saveSub: 'Κράτα την κράτησή σου και διάλεξε άλλη μέρα ή ώρα. Χωρίς χρέωση.',
@@ -90,6 +93,9 @@ const T = {
     reason3: "I'm not sure about the time",
     reason4: 'Wrong booking',
     reason5: 'Other reason',
+    reasonWasher: 'The car wash was closed / couldn\'t serve me',
+    lateSaveTitle: 'Running late? Don\'t lose your booking',
+    lateSaveSub: 'Move it to another time today or another day — free, one tap.',
     reasonReviews: "The reviews didn't convince me",
     saveTitle: 'Change the time instead of cancelling',
     saveSub: 'Keep your booking and pick another day or time. No charge.',
@@ -226,7 +232,7 @@ export default function BookingDetailPage() {
   const bookingId = params.id as string
   const t = useT(T)
   const { locale } = useLocale()
-  const CANCELLATION_REASONS = [t.reason1, t.reason2, t.reasonReviews, t.reason3, t.reason4, t.reason5]
+  const CANCELLATION_REASONS = [t.reason1, t.reason2, t.reasonReviews, t.reason3, t.reason4, t.reasonWasher, t.reason5]
 
   const [booking, setBooking] = useState<Booking | null>(null)
   const [loading, setLoading] = useState(true)
@@ -243,10 +249,10 @@ export default function BookingDetailPage() {
   const fromCancelRef = useRef(false)
   // Σταθερός κωδικός λόγου (ανεξάρτητος γλώσσας) για το funnel.
   const reasonCode = (r: string) => (
-    { [t.reason1]: 'plans', [t.reason2]: 'cheaper', [t.reasonReviews]: 'reviews', [t.reason3]: 'time', [t.reason4]: 'wrong', [t.reason5]: 'other' } as Record<string, string>
+    { [t.reason1]: 'plans', [t.reason2]: 'cheaper', [t.reasonReviews]: 'reviews', [t.reason3]: 'time', [t.reason4]: 'wrong', [t.reasonWasher]: 'washer', [t.reason5]: 'other' } as Record<string, string>
   )[r] || 'unknown'
   // «Άλλος λόγος» → σχόλιο υποχρεωτικό (αλλιώς δεν μαθαίνουμε τίποτα).
-  const otherNeedsText = reason === t.reason5 && details.trim().length < 3
+  const otherNeedsText = (reason === t.reason5 || reason === t.reasonWasher) && details.trim().length < 3
 
   // Reschedule state
   const [showRescheduleLate, setShowRescheduleLate] = useState(false)
@@ -397,12 +403,14 @@ export default function BookingDetailPage() {
     if (booking.status === 'cancelled' || booking.status === 'completed') return
 
     const hoursLeft = getHoursUntilSlot()
-    if (hoursLeft < 2) {
+    // Πληρωμή στο πλυντήριο: αλλαγή μέχρι την ώρα (ίδιο με τον server) · κάρτα: έως 2 ώρες πριν.
+    if (payAtVenue ? hoursLeft <= 0 : hoursLeft < 2) {
       setShowRescheduleLate(true)
     } else {
       setShowReschedule(true)
       const tomorrow = new Date()
-      tomorrow.setDate(tomorrow.getDate() + 1)
+      // Αργή μεταφορά (<1 ώρα πριν, πληρωμή στο πλυντήριο) → ξεκινά από ΣΗΜΕΡΑ (π.χ. «αργώ, πάμε 2 ώρες αργότερα»).
+      if (!(payAtVenue && hoursLeft < 1)) tomorrow.setDate(tomorrow.getDate() + 1)
       const yyyy = tomorrow.getFullYear()
       const mm = String(tomorrow.getMonth() + 1).padStart(2, '0')
       const dd = String(tomorrow.getDate()).padStart(2, '0')
@@ -458,11 +466,12 @@ export default function BookingDetailPage() {
         nowMinutes: nowMin,
       })
 
-      // Κανόνας πελάτη: αλλαγή μόνο ≥2 ώρες μπροστά.
+      // Κανόνας πελάτη: νέα ώρα ≥2 ώρες μπροστά (κάρτα) · ≥1 ώρα (πληρωμή στο πλυντήριο) — ίδιο με τον server.
+      const lead = payAtVenue ? 60 : 120
       const available = slots
         .filter(s => s.available)
         .map(s => s.time)
-        .filter(t => !isToday || toMinutes(t) >= nowMin + 120)
+        .filter(t => !isToday || toMinutes(t) >= nowMin + lead)
 
       setAvailableSlots(available)
       setSlotsLoading(false)
@@ -905,6 +914,25 @@ export default function BookingDetailPage() {
                 <p className="text-base font-semibold text-gray-900 mb-1">{t.whyCancel}</p>
                 <p className="text-xs text-gray-400 mb-5">{t.whyCancelSub}</p>
 
+                {/* Ακύρωση < 1 ώρα πριν → πρώτα πρόταση μεταφοράς (οι ακυρώσεις της τελευταίας ώρας αφήνουν το πλυντήριο με κενή θέση). */}
+                {payAtVenue && getHoursUntilSlot() < 1 && reason !== t.reasonWasher && (
+                  <div className="rounded-xl border-2 border-gray-900 bg-gray-50 p-4 mb-5">
+                    <p className="text-sm font-semibold text-gray-900 mb-1">{t.lateSaveTitle}</p>
+                    <p className="text-xs text-gray-500 leading-relaxed mb-3">{t.lateSaveSub}</p>
+                    <button
+                      onClick={() => {
+                        funnel('cancel_save_click', { locationId: booking.location_id, meta: { ref: booking.booking_ref, r: 'late' } })
+                        fromCancelRef.current = true
+                        setShowCancelFlow(false); setReason(''); setDetails(''); handleRescheduleClick()
+                      }}
+                      className="w-full bg-gray-900 text-white text-sm font-medium py-3 rounded-xl inline-flex items-center justify-center gap-1.5"
+                    >
+                      <CalendarClock size={15} strokeWidth={1.8} />
+                      {t.saveBtn}
+                    </button>
+                  </div>
+                )}
+
                 <div className="divide-y divide-gray-100 mb-5">
                   {CANCELLATION_REASONS.map(r => (
                     <button
@@ -925,7 +953,7 @@ export default function BookingDetailPage() {
                 </div>
 
                 {/* Ώρα / λάθος κράτηση → πρόταση αλλαγής ώρας αντί για ακύρωση. */}
-                {(reason === t.reason3 || reason === t.reason4) && (
+                {(reason === t.reason3 || reason === t.reason4) && !(payAtVenue && getHoursUntilSlot() < 1) && (
                   <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 mb-5">
                     <p className="text-sm font-semibold text-gray-900 mb-1">{t.saveTitle}</p>
                     <p className="text-xs text-gray-500 leading-relaxed mb-3">{t.saveSub}</p>
@@ -945,7 +973,7 @@ export default function BookingDetailPage() {
 
                 <div className="mb-5">
                   <p className={`text-xs mb-1.5 ${otherNeedsText ? 'text-gray-900 font-medium' : 'text-gray-400'}`}>
-                    {reason === t.reason5 ? t.commentsRequired : t.comments}
+                    {reason === t.reason5 || reason === t.reasonWasher ? t.commentsRequired : t.comments}
                   </p>
                   <textarea
                     value={details}
