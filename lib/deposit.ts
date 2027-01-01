@@ -10,8 +10,13 @@ export const DEPOSIT_PCT = 10
 export const DEPOSIT_MIN = 5
 export const DEPOSIT_REFUND_HOURS = 24
 
+// ΑΠΕΝΕΡΓΟΠΟΙΗΜΕΝΟ 1/1/2027: με προκαταβολή, όσοι πατούσαν «Πληρωμή» στον βιολογικό έπεσαν 48% → 14%
+// (κρατήσεις 41% → 3%). Ο βιολογικός ξανά με «πληρωμή στο κατάστημα». Μένει ο κανόνας no-show → μόνο κάρτα.
+// Για να ξανανοίξει: true. Οι ήδη πληρωμένες προκαταβολές (status 'deposit') δουλεύουν κανονικά (ακύρωση/επιστροφή/εκκαθάριση).
+export const DEPOSIT_ENABLED = false
+
 export function isDepositService(s: { name?: string | null; duration_minutes?: number | null } | null | undefined): boolean {
-  if (!s) return false
+  if (!DEPOSIT_ENABLED || !s) return false
   return /^βιολογικ/i.test(String(s.name || '').trim()) && Number(s.duration_minutes || 0) >= 60
 }
 
