@@ -25,3 +25,9 @@ export function depositFor(amount: number): number {
   if (!(a > 0)) return 0
   return Math.min(a, Math.max(DEPOSIT_MIN, Math.round(a * DEPOSIT_PCT / 100)))
 }
+
+/** Βιολογικός (όχι παιδικό κάθισμα) — ανεξάρτητα από την προκαταβολή. Κουπόνι/Club εδώ ΜΟΝΟ με κάρτα (2/1/2027). */
+export function isBioService(s: { name?: string | null; duration_minutes?: number | null } | null | undefined): boolean {
+  if (!s) return false
+  return /^βιολογικ/i.test(String(s.name || '').trim()) && Number(s.duration_minutes || 0) >= 60
+}

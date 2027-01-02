@@ -25,7 +25,7 @@ import { choiceFromModel, addToGarage, useCarChoice } from '@/lib/car-choice'
 import { useCouponCredit, couponExpiryLabel } from '@/lib/use-coupon-credit'
 import { couponAllowedAt, NO_COUPON_NOTICE } from '@/lib/coupon-locations'
 import { cardBonusFor } from '@/lib/card-bonus'
-import { isDepositService, depositFor } from '@/lib/deposit'
+import { isDepositService, isBioService, depositFor } from '@/lib/deposit'
 import { giftLabel } from '@/lib/service-gift'
 import { flattenRange } from '@/lib/range-price'
 import { couponChannelOk, inNativeApp } from '@/lib/app-coupon'
@@ -974,7 +974,9 @@ function BookingPageContent() {
   const couponWouldApply = !loyaltyNow && !noCredit && couponOk && !couponBlock && isCreditEligible(total) ? computeRedeemable(walletCredit, total) : 0
   const couponPreview = channelOk ? couponWouldApply : 0
   // Κουπόνι ΚΑΙ στους δύο τρόπους πληρωμής (επαναφορά 20/11).
-  const creditFor = (_m: 'venue' | 'card' | 'deposit') => loyaltyNow ? Math.min(loyalty!.amount, total) : couponPreview
+  // Βιολογικός (σταθερή τιμή): −3€ / Club ΜΟΝΟ με κάρτα — όχι στο πλυντήριο (ίδιο με τον server, 2/1/2027).
+  const bioCardOnlyCredit = isBioService(service)
+  const creditFor = (m: 'venue' | 'card' | 'deposit') => (bioCardOnlyCredit && m !== 'card') ? 0 : loyaltyNow ? Math.min(loyalty!.amount, total) : couponPreview
   const previewCredit = creditFor(payMethod)
   // Έχει κουπόνι και δεν έχει αγγίξει τον τρόπο πληρωμής → προεπιλογή η κάρτα (μόνο εκεί ισχύει το −3€).
   // (20/11) Όχι αυτόματη αλλαγή σε κάρτα όταν υπάρχει κουπόνι: ο πελάτης διαλέγει μόνος του —
@@ -1909,10 +1911,10 @@ function BookingPageContent() {
                     <span className="text-[14px] font-semibold text-green-600">−{eur2(previewCredit)}</span>
                   </div>
                 )}
-                {false && payMethod === 'venue' && couponPreview > 0 && (
+                {bioCardOnlyCredit && payMethod === 'venue' && (loyaltyNow || couponPreview > 0) && (
                   <button type="button" onClick={() => { setPayMethod('card'); selectionHaptic() }}
                     className="w-full text-left text-[12px] font-semibold text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 my-2.5 leading-snug">
-                    {t.couponCardOnly(eur2(couponPreview))} <span className="underline">{t.useCard}</span>
+                    {t.couponCardOnly(eur2(loyaltyNow ? Math.min(loyalty!.amount, total) : couponPreview))} <span className="underline">{t.useCard}</span>
                   </button>
                 )}
                 <AppCouponHint show={!channelOk && couponWouldApply > 0} src="checkout" locale={locale} amount={couponWouldApply} />
@@ -1937,7 +1939,7 @@ function BookingPageContent() {
                   <span className="text-[22px] font-bold tracking-tight text-washio-cyan-dark">{eur2(total - previewCredit + (payMethod === 'card' ? cardFee : 0))}</span>
                 </div>
                 {previewCredit > 0 && (
-                  <p className="text-[11px] text-gray-400 -mt-2 pb-3 leading-snug">{loyaltyNow ? t.clubNote : t.couponNote(total.toFixed(2))}</p>
+                  <p className="text-[11px] text-gray-400 -mt-2 pb-3 leading-snug">{bioCardOnlyCredit ? (locale === 'en' ? 'For deep cleaning the discount applies only when paying by card.' : 'Στον βιολογικό η έκπτωση ισχύει μόνο με πληρωμή με κάρτα.') : loyaltyNow ? t.clubNote : t.couponNote(total.toFixed(2))}</p>
                 )}
                 {!loyaltyNow && loyalty && !isGuest && (
                   <div className="flex items-center gap-2 pb-3">

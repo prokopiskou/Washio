@@ -1,4 +1,4 @@
-import { isDepositService } from '@/lib/deposit'
+import { isDepositService, isBioService } from '@/lib/deposit'
 import { hadNoShow, NO_SHOW_CARD_MSG } from '@/lib/no-show-guard'
 import { giftFor } from '@/lib/service-gift'
 import { flattenRange } from '@/lib/range-price'
@@ -173,7 +173,8 @@ export async function POST(req: NextRequest) {
     // (τιμή στο πλυντήριο, δεν πληρώνονται online) — εκεί θα μπει προκαταβολή.
     if (!isRange && await hadNoShow(admin, user)) return NextResponse.json({ error: NO_SHOW_CARD_MSG, cardOnly: true }, { status: 409 })
     // Κουπόνι / loyalty: ποτέ σε βιολογικό (ούτε με προσφορά) — ίδιος κανόνας με την εφαρμογή.
-    const noCredit = svc.is_range === true
+    // Κουπόνι/Club: ποτέ σε υπηρεσία εύρους · στον βιολογικό ΜΟΝΟ με κάρτα (2/1/2027) → εδώ (μετρητά) όχι.
+    const noCredit = svc.is_range === true || isBioService(svc as { name?: string; duration_minutes?: number })
     let amount: number
     let servicePrice: number | null = null
     const addonLines: { name: string; price: number }[] = []
